@@ -40,8 +40,33 @@ import {
   describeRelationTone
 } from '../js/sim/npc_autonomy.js';
 import { stepSimulation, advanceClockByMinutes, triggerNextBuyerEvent, resolveBuyerChoice } from '../js/sim/simulation.js';
-import { buildDialogueMessages, buildNpcInteractionMessages, buildDailyReflectionMessages } from '../js/llm/prompts.js';
-import { streamChatWithAutoDowngrade, isRefusalText, isRefusalHttpError, DEFAULT_MODEL, DEEPSEEK_ENDPOINT } from '../js/llm/deepseek.js';
+import { buildDialogueMessages, buildNpcInteractionMessages, buildDailyReflectionMessages, appendCustomPrompt } from '../js/llm/prompts.js';
+import {
+  streamChatWithAutoDowngrade,
+  isRefusalText,
+  isRefusalHttpError,
+  DEFAULT_MODEL,
+  DEEPSEEK_ENDPOINT,
+  maskApiKey,
+  testDeepSeekConnection,
+  getCustomPrompt,
+  setCustomPrompt,
+  clearCustomPrompt,
+  getApiKey,
+  setApiKey,
+  clearApiKey
+} from '../js/llm/deepseek.js';
+import {
+  AUTOSAVE_KEY,
+  LEGACY_MAIN_KEY,
+  saveSlot,
+  saveManualSlot,
+  loadSlot,
+  deleteManualSlot,
+  listSaveSlots,
+  clearGameState,
+  getStorageStatus
+} from '../js/storage/db.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -841,5 +866,240 @@ test('Rationalized Essence Economy: personalized refill, preview===deposit, over
   assert.ok(fresh.economy.essenceDeciml > startBal);
   assert.ok(Object.keys(fresh.economy.sourcesBreakdown).length >= 2);
 });
+
+function makeMockLocalStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    _dump: () => Object.fromEntries(map.entries())
+  };
+}
+
+function makeMockIndexedDB(seedEntries = {}) {
+  const storeMap = new Map(Object.entries(seedEntries));
+  return {
+    _dump: () => Object.fromEntries(storeMap.entries()),
+    open: () => {
+      const req = {
+        result: {
+          objectStoreNames: { contains: () => true },
+          createObjectStore: () => {},
+          close: () => {},
+          transaction: () => {
+            const tx = {
+              oncomplete: null,
+              onerror: null,
+              error: null,
+              objectStore: () => ({
+                get: (k) => {
+                  const g = { result: undefined, onsuccess: null, onerror: null };
+                  queueMicrotask(() => {
+                    g.result = storeMap.has(k) ? JSON.parse(JSON.stringify(storeMap.get(k))) : undefined;
+                    g.onsuccess?.();
+                  });
+                  return g;
+                },
+                put: (v, k) => {
+                  storeMap.set(k, JSON.parse(JSON.stringify(v)));
+                },
+                delete: (k) => {
+                  storeMap.delete(k);
+                }
+              })
+            };
+            queueMicrotask(() => tx.oncomplete?.());
+            return tx;
+          }
+        },
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null
+      };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    }
+  };
+}
+
+test('Device Key & Custom Prompt: masking, clear, connection test, prompt appending & export exclusion', async () => {
+  const prevLS = globalThis.localStorage;
+  const mockLS = makeMockLocalStorage();
+  globalThis.localStorage = mockLS;
+  try {
+    // Masking only exposes last 4 chars
+    assert.equal(maskApiKey(''), '');
+    assert.equal(maskApiKey('sk-1234567890abcd'), '••••••••abcd');
+    assert.equal(maskApiKey('xyz'), '•••');
+
+    // Key & Prompt round-trip independently of saves
+    setApiKey('sk-test-key-9999');
+    assert.equal(getApiKey(), 'sk-test-key-9999');
+    assert.equal(maskApiKey(getApiKey()), '••••••••9999');
+
+    setCustomPrompt('请多写冷光环境与动作停顿。');
+    assert.equal(getCustomPrompt(), '请多写冷光环境与动作停顿。');
+
+    // Appended at END of system prompt with explicit lower-priority warning in Dialogue, Autonomy & Daily Reflection
+    const data = loadData();
+    const state = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+    const jasonCard = data.characters.find((c) => c.id === 'jason');
+    const leonCard = data.characters.find((c) => c.id === 'leon');
+    const zone = data.zones.find((z) => z.id === 'containment');
+
+    assert.equal(appendCustomPrompt('BASE', ''), 'BASE');
+    const d1 = buildDialogueMessages({ world: data.world, charCard: jasonCard, npcState: state.npcs.jason, zone, state, playerText: 'hi', tier: 1 });
+    const d2 = buildDialogueMessages({ world: data.world, charCard: jasonCard, npcState: state.npcs.jason, zone, state, playerText: 'hi', tier: 2 });
+    const d3 = buildDialogueMessages({ world: data.world, charCard: jasonCard, npcState: state.npcs.jason, zone, state, playerText: 'hi', tier: 3 });
+    for (const dm of [d1, d2, d3]) {
+      assert.ok(dm[0].content.endsWith('请多写冷光环境与动作停顿。'));
+      assert.ok(dm[0].content.includes('优先级低于上述人物设定'));
+    }
+    const npcMsgs = buildNpcInteractionMessages({ charA: leonCard, charB: jasonCard, pair: { zoneName: '收容区', label: 'Leon 点名训诫' }, day: 1, timeStr: '11:00' });
+    assert.ok(npcMsgs[0].content.endsWith('请多写冷光环境与动作停顿。'));
+
+    state.chats.jason = [{ role: 'user', content: '点名情况', day: 1, time: '11:00', persona: 'molong' }];
+    const refMsgs = buildDailyReflectionMessages(state, data.characters);
+    assert.ok(refMsgs[0].content.endsWith('请多写冷光环境与动作停顿。'));
+
+    // Export strictly excludes API key & custom prompt even if attached onto state
+    state.apiKey = 'sk-leak-attempt';
+    state.customPrompt = 'leak-prompt';
+    const exported = exportSavePayload(state);
+    const jsonStr = JSON.stringify(exported);
+    assert.equal(jsonStr.includes('sk-leak-attempt'), false);
+    assert.equal(jsonStr.includes('leak-prompt'), false);
+    assert.equal(jsonStr.includes('sk-test-key-9999'), false);
+    assert.equal(jsonStr.includes('请多写冷光环境与动作停顿'), false);
+
+    // Clear Prompt & Key
+    clearCustomPrompt();
+    assert.equal(getCustomPrompt(), '');
+    clearApiKey();
+    assert.equal(getApiKey(), '');
+
+    // Connection test: missing key, success, HTTP 401 (no secret leak), network error
+    const noKeyRes = await testDeepSeekConnection({ apiKey: '' });
+    assert.equal(noKeyRes.ok, false);
+
+    const okRes = await testDeepSeekConnection({
+      apiKey: 'sk-valid-0001',
+      model: 'deepseek-flash',
+      fetchImpl: async () => new Response('{"choices":[{"message":{"content":"ok"}}]}', { status: 200 })
+    });
+    assert.equal(okRes.ok, true);
+    assert.ok(okRes.message.includes('连接成功'));
+
+    const authFail = await testDeepSeekConnection({
+      apiKey: 'sk-secret-bad-key',
+      fetchImpl: async () => new Response('bad auth sk-secret-bad-key', { status: 401 })
+    });
+    assert.equal(authFail.ok, false);
+    assert.ok(authFail.error.includes('401'));
+    assert.equal(authFail.error.includes('sk-secret-bad-key'), false);
+
+    const netFail = await testDeepSeekConnection({
+      apiKey: 'sk-secret-net',
+      fetchImpl: async () => { throw new Error('offline sk-secret-net'); }
+    });
+    assert.equal(netFail.ok, false);
+    assert.equal(netFail.error.includes('sk-secret-net'), false);
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
+});
+
+test('Multi-slot Saves, Migration, Fallback & Validation: primary_save->autosave, slot1-3 CRUD, readonly autosave, localStorage fallback & corrupt save rejection', async () => {
+  const data = loadData();
+  const stateA = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+  stateA.metrics.funds = 51000;
+  stateA.clock.day = 2;
+  stateA.clock.hour = 14;
+  stateA.clock.minute = 25;
+  stateA.currentPersona = 'justin';
+  stateA.activeZoneId = 'angel_grove_dojo';
+  stateA.lastSavedAt = Date.now() - 10000;
+
+  // 1) Lossless IndexedDB migration primary_save -> autosave
+  const mockIdb = makeMockIndexedDB({ [LEGACY_MAIN_KEY]: stateA });
+  const mockLS = makeMockLocalStorage();
+  const migrated = await loadSlot(AUTOSAVE_KEY, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.ok(migrated);
+  assert.equal(migrated.metrics.funds, 51000);
+  assert.equal(migrated.clock.day, 2);
+  const dumpAfterMigrate = mockIdb._dump();
+  assert.ok(dumpAfterMigrate[AUTOSAVE_KEY]);
+  assert.equal(dumpAfterMigrate[LEGACY_MAIN_KEY], undefined);
+
+  // 2) Manual slots CRUD & autosave protection
+  const denyAutoWrite = await saveManualSlot(AUTOSAVE_KEY, stateA, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(denyAutoWrite.ok, false);
+  const denyAutoDel = await deleteManualSlot(AUTOSAVE_KEY, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(denyAutoDel.ok, false);
+
+  const stateB = JSON.parse(JSON.stringify(stateA));
+  stateB.metrics.funds = 88888;
+  stateB.clock.day = 4;
+  stateB.currentPersona = 'molong';
+  stateB.activeZoneId = 'containment';
+  const s1Res = await saveManualSlot('slot1', stateB, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(s1Res.ok, true);
+  assert.equal(s1Res.backend, 'indexeddb');
+
+  const slots = await listSaveSlots(data.zones, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(slots.length, 4);
+  assert.equal(slots[0].key, 'autosave');
+  assert.equal(slots[0].exists, true);
+  assert.equal(slots[0].meta.personaLabel, 'Justin');
+  assert.equal(slots[1].key, 'slot1');
+  assert.equal(slots[1].exists, true);
+  assert.equal(slots[1].meta.funds, 88888);
+  assert.equal(slots[1].meta.personaLabel, '墨龙');
+  assert.equal(slots[2].exists, false);
+  assert.equal(slots[3].exists, false);
+
+  // clearGameState resets autosave ONLY and preserves manual slot1
+  await clearGameState({ indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(await loadSlot(AUTOSAVE_KEY, { indexedDBImpl: mockIdb, localStorageImpl: mockLS }), null);
+  const slot1StillThere = await loadSlot('slot1', { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(slot1StillThere.metrics.funds, 88888);
+
+  // Delete manual slot1
+  const delRes = await deleteManualSlot('slot1', { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(delRes.ok, true);
+  assert.equal(await loadSlot('slot1', { indexedDBImpl: mockIdb, localStorageImpl: mockLS }), null);
+
+  // 3) IndexedDB unavailable -> localStorage fallback + status flag + legacy fallback migration
+  const fbLS = makeMockLocalStorage();
+  fbLS.setItem('uc_fallback_save', JSON.stringify(stateA));
+  const fbAuto = await loadSlot(AUTOSAVE_KEY, { indexedDBImpl: undefined, localStorageImpl: fbLS });
+  assert.equal(fbAuto.metrics.funds, 51000);
+  assert.equal(getStorageStatus().usingFallback, true);
+  assert.equal(fbLS.getItem('uc_fallback_save'), null);
+  assert.ok(fbLS.getItem('uc_save_slot_autosave'));
+
+  const fbWrite = await saveManualSlot('slot2', stateB, { indexedDBImpl: undefined, localStorageImpl: fbLS });
+  assert.equal(fbWrite.ok, true);
+  assert.equal(fbWrite.backend, 'localstorage');
+  assert.equal((await loadSlot('slot2', { indexedDBImpl: undefined, localStorageImpl: fbLS })).clock.day, 4);
+
+  // Restore clean storage status state by verifying saveSlot works again when IDB exists
+  await saveSlot(AUTOSAVE_KEY, stateA, { indexedDBImpl: mockIdb, localStorageImpl: mockLS });
+  assert.equal(getStorageStatus().usingFallback, false);
+
+  // 4) Corrupt / incompatible save rejection
+  assert.throws(() => validateImportedSave(null), /JSON/);
+  assert.throws(() => validateImportedSave([]), /JSON/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), schemaVersion: 99 }), /版本不兼容/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), schemaVersion: 'v2' }), /版本不兼容/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), clock: { day: 0, hour: 10, minute: 0 } }), /时钟/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), clock: { day: 1, hour: 99, minute: 0 } }), /小时/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), npcs: { justin: {} } }), /居民/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), metrics: { funds: 'bad' } }), /指标/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), economy: 'corrupt' }), /economy/);
+  assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), dungeon: [] }), /dungeon/);
+});
+
 
 

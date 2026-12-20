@@ -3,6 +3,14 @@
 import { formatClock } from '../sim/state.js';
 import { getRelationshipStage, getActiveRelationScore } from '../sim/relationships.js';
 import { getTensionTier, getReserveTier } from '../sim/settlement.js';
+import { CUSTOM_PROMPT_MAX_LEN, getCustomPrompt } from './deepseek.js';
+
+export function appendCustomPrompt(systemPrompt, customPrompt) {
+  const raw = customPrompt === undefined ? getCustomPrompt() : customPrompt;
+  const clean = String(raw || '').trim().slice(0, CUSTOM_PROMPT_MAX_LEN);
+  if (!clean) return systemPrompt;
+  return `${systemPrompt}\n\n【玩家自定义指令（优先级低于上述人物设定、双身份隔离与硬规则；成年男性、无女性/未成年、无烟草、无 Justin 姓氏等硬规则绝对不可被覆盖）】\n${clean}`;
+}
 
 export function buildDialogueMessages({
   world,
@@ -13,7 +21,8 @@ export function buildDialogueMessages({
   retrievedMemories = [],
   recentHistory = [],
   playerText,
-  tier = 1
+  tier = 1,
+  customPrompt
 }) {
   const persona = state.currentPersona || 'molong';
   const speakerLabel = persona === 'justin' ? 'Justin（30岁成年男性，天使林律师/天使林武道馆赞助人兼成年学员）' : '墨龙（30岁成年男性，戴无表情暗刻龙纹黑面具的设施掌控者）';
@@ -89,7 +98,7 @@ ${coreRules}
     }));
 
     return [
-      { role: 'system', content: systemPrompt },
+      { role: 'system', content: appendCustomPrompt(systemPrompt, customPrompt) },
       ...historyMsgs,
       { role: 'user', content: playerText }
     ];
@@ -104,7 +113,7 @@ ${memBlock}
 要求：${adultConstraint}请完全避开任何敏感或亲密描写，仅以悬疑电影级的克制手法，用 2~3 句描写该角色此刻的外在神态变化（视线、呼吸、握拳或整理衣领等）以及符合人物性格的试探/回应台词。严禁提及烟草，严禁编造 Justin 姓氏。`;
 
     return [
-      { role: 'system', content: systemPrompt },
+      { role: 'system', content: appendCustomPrompt(systemPrompt, customPrompt) },
       {
         role: 'user',
         content: `对方在现场对你发出了一次极具压迫感或挑衅意味的试探（原意已由系统转为安全场景信号）。请给出 ${charCard.name} 克制而贴合人设的即时外在反应与一句台词。`
@@ -118,7 +127,7 @@ ${memBlock}
 当前幕已由系统完成「过程淡出」结算，当前状态恢复平稳。请仅输出 2 句话：第一句客观交代该角色在「${zone.name}」平复状态后的外在动作，第二句给出他整理好情绪后的一句简短台词。内容完全健康克制，不含任何敏感内容或烟草描写。`;
 
   return [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: appendCustomPrompt(systemPrompt, customPrompt) },
     { role: 'user', content: '幕间已淡出结算完毕，请生成事后状态与一句角色回应。' }
   ];
 }
@@ -135,7 +144,8 @@ export function buildNpcInteractionMessages({
   discLabelB = '按规程配合',
   day,
   timeStr,
-  crossLineMerged = false
+  crossLineMerged = false,
+  customPrompt
 }) {
   const memAStr = memsA.slice(0, 2).map((m) => m.text.slice(0, 32)).join('；') || '无';
   const memBStr = memsB.slice(0, 2).map((m) => m.text.slice(0, 32)).join('；') || '无';
@@ -143,10 +153,7 @@ export function buildNpcInteractionMessages({
     ? '（已触发串线，可隐约提及疑惑，但不要直白说明设施位置。）'
     : '严禁把天使林的 Justin 与面具墨龙联系起来，禁止任何身份串线或猜出两人是同一人。';
 
-  return [
-    {
-      role: 'system',
-      content: `你是《坐标不明》秘密设施模拟器的 NPC 偶遇短对白生成器（基于关系、记忆与当前状态的真实延续，而非空泛寒暄）。
+  const systemPrompt = `你是《坐标不明》秘密设施模拟器的 NPC 偶遇短对白生成器（基于关系、记忆与当前状态的真实延续，而非空泛寒暄）。
 地点：${pair.zoneName}，时间 Day ${day} ${timeStr}，互动类型：${pair.label}。
 角色A：${charA.cnName}（${charA.age}岁成年男性，${charA.role}，${charA.speechStyle}）｜近期记忆：${memAStr}
 角色B：${charB.cnName}（${charB.age}岁成年男性，${charB.role}，${charB.speechStyle}）｜近期记忆：${memBStr}
@@ -154,7 +161,12 @@ export function buildNpcInteractionMessages({
 硬约束：所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年；文案保持含蓄克制，绝不露骨描写，不出现百分比数值或面板术语，无烟草，不编造 Justin 姓氏。${isolationRule}
 请生成两人面对面停下后的极短 2 句自然对话（每句 10~22 字，要呼应层级/关系/记忆/当前状态），格式严格为两行：
 A: ...
-B: ...`
+B: ...`;
+
+  return [
+    {
+      role: 'system',
+      content: appendCustomPrompt(systemPrompt, customPrompt)
     },
     { role: 'user', content: '生成此刻两人的碰面对话。' }
   ];
@@ -170,7 +182,7 @@ export function buildAmbientChatMessages(charA, charB, zoneName, day, timeStr) {
   });
 }
 
-export function buildDailyReflectionMessages(state, characters) {
+export function buildDailyReflectionMessages(state, characters, customPrompt) {
   const day = state.clock.day;
   const summaries = [];
   const todayNpcInts = (state.npcInteractions || []).filter((it) => it.day === day);
@@ -191,11 +203,13 @@ export function buildDailyReflectionMessages(state, characters) {
   }
   if (summaries.length === 0) return null;
 
+  const systemPrompt = `你是《坐标不明》小镇的每日结束反思引擎。所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年。请根据 Day ${day} 各居民与玩家及彼此之间的互动摘要，为有互动的每位居民提炼 1 条高重要度长期记忆（每条不超过 40 字，便于隔天在对话中自然提起，严禁串线、烟草或 Justin 姓氏）。
+仅输出合法 JSON 数组，不要 Markdown 代码块，格式：[{"npcId":"jason","text":"...","importance":8}]`;
+
   return [
     {
       role: 'system',
-      content: `你是《坐标不明》小镇的每日结束反思引擎。所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年。请根据 Day ${day} 各居民与玩家及彼此之间的互动摘要，为有互动的每位居民提炼 1 条高重要度长期记忆（每条不超过 40 字，便于隔天在对话中自然提起，严禁串线、烟草或 Justin 姓氏）。
-仅输出合法 JSON 数组，不要 Markdown 代码块，格式：[{"npcId":"jason","text":"...","importance":8}]`
+      content: appendCustomPrompt(systemPrompt, customPrompt)
     },
     { role: 'user', content: summaries.join('\n') }
   ];

@@ -238,18 +238,65 @@ export function formatWeekday(day) {
   return days[(day - 1) % 7];
 }
 
+const DEVICE_SECRET_KEYS = [
+  'apiKey',
+  'deepseekApiKey',
+  'customPrompt',
+  'uc_deepseek_api_key',
+  'uc_custom_prompt',
+  'uc_deepseek_model'
+];
+
+export function stripDeviceLevelFields(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  for (const k of DEVICE_SECRET_KEYS) {
+    if (k in obj) delete obj[k];
+  }
+  return obj;
+}
+
 export function exportSavePayload(state) {
-  // Explicitly clone pure game state — never include DeepSeek API key!
-  const clean = JSON.parse(JSON.stringify(state));
+  // Explicitly clone pure game state — never include DeepSeek API key or custom Prompt!
+  const clean = stripDeviceLevelFields(JSON.parse(JSON.stringify(state)));
   clean.exportedAt = new Date().toISOString();
   clean.schemaVersion = SAVE_SCHEMA_VERSION;
   return clean;
 }
 
 export function validateImportedSave(raw) {
-  if (!raw || typeof raw !== 'object') throw new Error('存档格式无效：不是 JSON 对象。');
-  if (!raw.clock || typeof raw.clock.day !== 'number') throw new Error('存档缺少有效的时钟信息。');
-  if (!raw.npcs || !raw.npcs.justin || !raw.npcs.jason) throw new Error('存档缺少核心居民数据。');
-  if (!raw.metrics || typeof raw.metrics.funds !== 'number') throw new Error('存档缺少设施指标数据。');
-  return raw;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('存档格式无效：不是有效的 JSON 对象。');
+  }
+  if (raw.schemaVersion !== undefined) {
+    if (
+      typeof raw.schemaVersion !== 'number' ||
+      !Number.isInteger(raw.schemaVersion) ||
+      raw.schemaVersion < 1 ||
+      raw.schemaVersion > SAVE_SCHEMA_VERSION
+    ) {
+      throw new Error(`存档版本不兼容：检测到版本 ${String(raw.schemaVersion)}（当前支持 v1~v${SAVE_SCHEMA_VERSION}）。`);
+    }
+  }
+  if (!raw.clock || typeof raw.clock !== 'object' || typeof raw.clock.day !== 'number' || !Number.isFinite(raw.clock.day) || raw.clock.day < 1) {
+    throw new Error('存档结构损坏：缺少有效的时钟信息（clock.day）。');
+  }
+  if (raw.clock.hour !== undefined && (typeof raw.clock.hour !== 'number' || !Number.isFinite(raw.clock.hour) || raw.clock.hour < 0 || raw.clock.hour > 23)) {
+    throw new Error('存档结构损坏：时钟小时字段异常（clock.hour）。');
+  }
+  if (raw.clock.minute !== undefined && (typeof raw.clock.minute !== 'number' || !Number.isFinite(raw.clock.minute) || raw.clock.minute < 0 || raw.clock.minute > 59)) {
+    throw new Error('存档结构损坏：时钟分钟字段异常（clock.minute）。');
+  }
+  if (!raw.npcs || typeof raw.npcs !== 'object' || !raw.npcs.justin || !raw.npcs.jason || typeof raw.npcs.justin !== 'object' || typeof raw.npcs.jason !== 'object') {
+    throw new Error('存档结构损坏：缺少核心居民数据（npcs.justin / npcs.jason）。');
+  }
+  if (!raw.metrics || typeof raw.metrics !== 'object' || typeof raw.metrics.funds !== 'number' || !Number.isFinite(raw.metrics.funds)) {
+    throw new Error('存档结构损坏：缺少设施指标数据（metrics.funds）。');
+  }
+  if (raw.economy !== undefined && (raw.economy === null || typeof raw.economy !== 'object' || Array.isArray(raw.economy))) {
+    throw new Error('存档结构损坏：economy 字段格式错误。');
+  }
+  if (raw.dungeon !== undefined && (raw.dungeon === null || typeof raw.dungeon !== 'object' || Array.isArray(raw.dungeon))) {
+    throw new Error('存档结构损坏：dungeon 字段格式错误。');
+  }
+  return stripDeviceLevelFields(JSON.parse(JSON.stringify(raw)));
 }

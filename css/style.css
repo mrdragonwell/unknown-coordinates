@@ -1254,3 +1254,147 @@ body.dialogue-open #toast-container {
   white-space: nowrap;
 }
 
+.save-slot-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.save-slot-card {
+  background: var(--parchment);
+  border: 1.5px solid var(--wood-mid);
+  border-radius: 5px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.save-slot-card.is-auto {
+  background: #f0e6ce;
+  border-color: #6b7699;
+}
+
+.save-slot-card.is-empty {
+  background: #f4ebd8;
+  border-style: dashed;
+  opacity: 0.92;
+}
+
+.save-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.save-slot-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #e2d2b0;
+  border: 1px solid var(--wood-mid);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.save-slot-pill.auto {
+  background: #d5dfef;
+  border-color: #5b6d94;
+  color: #24334f;
+}
+
+.save-slot-pill.empty {
+  background: #ebe1ca;
+  color: var(--ink-muted);
+}
+
+.save-slot-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 8px;
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.save-slot-meta .meta-full {
+  grid-column: 1 / -1;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+}
+
+.save-slot-meta strong {
+  font-family: ui-monospace, Menlo, monospace;
+}
+
+.key-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: #efe2c8;
+  border: 1px solid var(--wood-mid);
+}
+
+.key-status-bar.saved {
+  background: #dcebdd;
+  border-color: #4b8a5b;
+  color: #214e2e;
+}
+
+.prompt-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  border: 2px solid #2b180d;
+  border-radius: 4px;
+  background: #fffdf6;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #2b180d;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.prompt-counter-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.status-banner {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1.5px solid var(--wood-mid);
+  background: #efe2c8;
+  color: var(--ink);
+}
+
+.status-banner.ok {
+  background: #dcebdd;
+  border-color: #4b8a5b;
+  color: #214e2e;
+}
+
+.status-banner.err {
+  background: #f5d4d1;
+  border-color: #a13430;
+  color: #7c1f1c;
+}
+
+.status-banner.warn {
+  background: #f7e6c4;
+  border-color: #b57b28;
+  color: #6b430e;
+}
+
+

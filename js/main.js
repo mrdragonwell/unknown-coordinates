@@ -2,7 +2,7 @@
 
 import { TownRenderer } from './art/renderer.js';
 import { buildPortraits } from './art/portraits.js';
-import { createInitialState, formatClock } from './sim/state.js';
+import { createInitialState, formatClock, validateImportedSave } from './sim/state.js';
 import {
   stepSimulation,
   findNearestWalkable,
@@ -29,7 +29,18 @@ import {
   describeRelationTone
 } from './sim/npc_autonomy.js';
 import { addMemory, retrieveMemories, runFallbackDailyReflection } from './sim/memory.js';
-import { loadGameState, saveGameState, clearGameState } from './storage/db.js';
+import {
+  AUTOSAVE_KEY,
+  loadGameState,
+  saveGameState,
+  clearGameState,
+  saveSlot,
+  saveManualSlot,
+  loadSlot,
+  deleteManualSlot,
+  listSaveSlots,
+  getStorageStatus
+} from './storage/db.js';
 import { getApiKey, completeDeepSeek, getModel } from './llm/deepseek.js';
 import { buildNpcInteractionMessages, buildDailyReflectionMessages, buildAwaySummaryMessages } from './llm/prompts.js';
 import { renderHud, showToast } from './ui/hud.js';
@@ -584,15 +595,65 @@ class UnknownCoordinatesApp {
       });
     } else if (kind === 'settings') {
       titleEl.textContent = '⚙ 设置与存档管理';
-      renderSettingsModal(bodyEl, this.state, {
+      const modalHandle = renderSettingsModal(bodyEl, this.state, {
+        slots: [],
+        storageStatus: getStorageStatus(),
         onSaveAutonomy: (cfg) => {
           const labelMap = { off: '关', low: '低', medium: '中', high: '高' };
           showToast(`自主互动已保存：频率 ${labelMap[cfg.frequency] || cfg.frequency} · API 上限 ${cfg.dailyApiLimit}/天${cfg.offscreenSummaryOnly ? ' · 不在场仅摘要' : ''}`);
           this.persistNow();
         },
-        onSavedKey: () => {
-          showToast('DeepSeek API Key 与模型设置已保存到本机 localStorage');
-          this.closeModal();
+        onSavedKey: ({ updatedKey, model }) => {
+          showToast(updatedKey ? `API Key 已保存并掩码隐藏，模型：${model}` : `已更新模型：${model}（原 Key 保留不变）`);
+        },
+        onClearedKey: () => {
+          showToast('已清除本机 API Key（游戏存档不受影响）');
+        },
+        onSavedPrompt: (saved) => {
+          showToast(saved ? `自定义 Prompt 已保存（${saved.length} 字，仅存本机）` : '自定义 Prompt 已清空并恢复默认');
+        },
+        onSaveSlot: async (slotKey) => {
+          const res = await saveManualSlot(slotKey, this.state);
+          if (!res.ok) showToast(res.message || '保存失败');
+          else showToast(`已保存至「${slotKey.replace('slot', '槽位 ')}」`);
+          const slots = await listSaveSlots(this.data.zones);
+          return { slots, storageStatus: getStorageStatus() };
+        },
+        onLoadSlot: async (slotKey) => {
+          const raw = await loadSlot(slotKey);
+          if (!raw) {
+            showToast('该槽位为空或读取失败');
+            return;
+          }
+          try {
+            const loaded = validateImportedSave(raw);
+            if (slotKey !== AUTOSAVE_KEY) {
+              await saveSlot(AUTOSAVE_KEY, this.state);
+            }
+            ensureDungeonState(loaded, this.data.dungeon);
+            ensureAutonomyState(loaded);
+            this.state = loaded;
+            this.dialogue.setStateRef(this.state);
+            // Give a ~30s safety window before the 8s autosave replaces the pre-load backup
+            this.autosaveAcc = slotKey !== AUTOSAVE_KEY ? -22 : 0;
+            renderHud(this.state, this.data, this.portraits);
+            this.closeModal();
+            showToast(
+              slotKey === AUTOSAVE_KEY
+                ? `已读取自动存档：Day ${this.state.clock.day} ${formatClock(this.state.clock)}`
+                : `已读取存档（原进度已备份至自动存档，30 秒内可撤销）：Day ${this.state.clock.day} ${formatClock(this.state.clock)}`,
+              4200
+            );
+          } catch (err) {
+            showToast(`读取失败：${err.message}`, 4500);
+          }
+        },
+        onDeleteSlot: async (slotKey) => {
+          const res = await deleteManualSlot(slotKey);
+          if (!res.ok) showToast(res.message || '删除失败');
+          else showToast(`已删除「${slotKey.replace('slot', '槽位 ')}」`);
+          const slots = await listSaveSlots(this.data.zones);
+          return { slots, storageStatus: getStorageStatus() };
         },
         onExportSave: (payload) => {
           const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -602,17 +663,19 @@ class UnknownCoordinatesApp {
           a.download = `unknown-coordinates-day${this.state.clock.day}.json`;
           a.click();
           URL.revokeObjectURL(url);
-          showToast('存档 JSON 已导出（不含 API Key）');
+          showToast('存档 JSON 已导出（不含 API Key 与自定义 Prompt）');
         },
         onImportSave: async (importedState) => {
+          await saveSlot(AUTOSAVE_KEY, this.state);
           ensureDungeonState(importedState, this.data.dungeon);
           ensureAutonomyState(importedState);
           this.state = importedState;
           this.dialogue.setStateRef(this.state);
-          await saveGameState(this.state);
+          // Hold pre-import backup in autosave for ~30s before next periodic autosave
+          this.autosaveAcc = -22;
           renderHud(this.state, this.data, this.portraits);
           this.closeModal();
-          showToast(`已成功导入存档：Day ${this.state.clock.day} ${formatClock(this.state.clock)}`);
+          showToast(`已导入存档（原进度已备份至自动存档，30 秒内可撤销）：Day ${this.state.clock.day} ${formatClock(this.state.clock)}`, 4500);
         },
         onResetAll: async () => {
           await clearGameState();
@@ -621,7 +684,7 @@ class UnknownCoordinatesApp {
           await saveGameState(this.state);
           renderHud(this.state, this.data, this.portraits);
           this.closeModal();
-          showToast('存档已清空，重新开始 Day 1');
+          showToast('当前进度已重置为 Day 1（手动槽位、Key 与自定义 Prompt 已保留）');
         },
         onEndDayNow: async () => {
           this.closeModal();
@@ -638,6 +701,11 @@ class UnknownCoordinatesApp {
           await this.runAwaySummary(180);
         }
       });
+      listSaveSlots(this.data.zones).then((slots) => {
+        if (titleEl.textContent === '⚙ 设置与存档管理') {
+          modalHandle?.updateSlots(slots, getStorageStatus());
+        }
+      }).catch(() => {});
     } else if (kind === 'welcome') {
       titleEl.textContent = '坐标不明 · Unknown Coordinates';
       renderWelcomeModal(bodyEl, {

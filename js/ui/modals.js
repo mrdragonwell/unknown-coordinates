@@ -6,7 +6,20 @@ import { ensureEconomyState, formatMl, getUpgradeCost, getEconomyConfig } from '
 import { ensureDungeonState, getAvailableDungeonActions, getSessionStateMeta, getAbsoluteMinutes } from '../sim/dungeon.js';
 import { ensureAutonomyState, describeRelationTone, pairKey } from '../sim/npc_autonomy.js';
 import { exportSavePayload, validateImportedSave } from '../sim/state.js';
-import { getApiKey, setApiKey, getModel, setModel, DEFAULT_MODEL } from '../llm/deepseek.js';
+import {
+  getApiKey,
+  setApiKey,
+  clearApiKey,
+  maskApiKey,
+  getModel,
+  setModel,
+  DEFAULT_MODEL,
+  CUSTOM_PROMPT_MAX_LEN,
+  getCustomPrompt,
+  setCustomPrompt,
+  clearCustomPrompt,
+  testDeepSeekConnection
+} from '../llm/deepseek.js';
 
 function esc(s) {
   return String(s || '')
@@ -717,129 +730,356 @@ export function renderDossierModal(container, state, data, portraits, { onJumpTo
   draw();
 }
 
-export function renderSettingsModal(container, state, { onSavedKey, onSaveAutonomy, onExportSave, onImportSave, onResetAll, onRunAwayTest, onEndDayNow }) {
-  const currentKey = getApiKey();
-  const currentModel = getModel();
+export function renderSettingsModal(container, state, {
+  slots = [],
+  storageStatus = { usingFallback: false, notice: '' },
+  onSavedKey,
+  onClearedKey,
+  onSavedPrompt,
+  onSaveAutonomy,
+  onSaveSlot,
+  onLoadSlot,
+  onDeleteSlot,
+  onExportSave,
+  onImportSave,
+  onResetAll,
+  onRunAwayTest,
+  onEndDayNow
+}) {
   const auto = ensureAutonomyState(state);
+  let currentSlots = slots;
+  let currentStorage = storageStatus;
+  let testMsg = '';
+  let testKind = '';
+  let importErr = '';
 
-  container.innerHTML = `
-    <div class="parch-box">
-      <div class="parch-title"><span>🤖 NPC 自主互动与 API 成本控制</span></div>
-      <p class="parch-sub">参考 Generative Agents 闭环（感知→对话→记忆→关系→计划调整→每日反思）。无 Key、达上限或失败时自动用本地分层模板兜底，绝不卡死。</p>
-      <div class="field-group">
-        <label for="sel-auto-freq">自主互动频率</label>
-        <select id="sel-auto-freq" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
-          <option value="off" ${auto.frequency === 'off' ? 'selected' : ''}>关闭（暂停 NPC 自主碰面）</option>
-          <option value="low" ${auto.frequency === 'low' ? 'selected' : ''}>低（约每 120 游戏分钟 1 次）</option>
-          <option value="medium" ${auto.frequency === 'medium' ? 'selected' : ''}>中（约每 75 游戏分钟 1 次，推荐）</option>
-          <option value="high" ${auto.frequency === 'high' ? 'selected' : ''}>高（约每 40 游戏分钟 1 次）</option>
-        </select>
+  const renderSlotCardHtml = (slot) => {
+    const isAuto = slot.isAuto;
+    const cls = `save-slot-card ${isAuto ? 'is-auto' : ''} ${slot.exists ? '' : 'is-empty'}`;
+    const badge = isAuto
+      ? '<span class="save-slot-pill auto">每 8s 自动</span>'
+      : slot.exists
+        ? '<span class="save-slot-pill">已保存</span>'
+        : '<span class="save-slot-pill empty">空槽位</span>';
+
+    const metaHtml = slot.exists && slot.meta
+      ? `
+        <div class="save-slot-meta">
+          <span>进度：<strong>Day ${slot.meta.day} ${esc(slot.meta.clockText)}</strong></span>
+          <span>身份：<strong>${esc(slot.meta.personaLabel)}</strong></span>
+          <span>资金：<strong>$${Number(slot.meta.funds || 0).toLocaleString()}</strong></span>
+          <span>精华：<strong>${esc(slot.meta.essenceMl)}</strong></span>
+          <span class="meta-full">区域：${esc(slot.meta.zoneName)}</span>
+          <span class="meta-full">保存时间：${esc(slot.meta.savedAtText)}</span>
+        </div>
+      `
+      : '<p class="parch-sub" style="margin:0;">当前为空槽位，可点击保存写入当前进度。</p>';
+
+    const actionsHtml = isAuto
+      ? `<button type="button" class="pixel-btn pixel-btn-xs pixel-btn-primary" data-slot-load="${esc(slot.key)}" ${slot.exists ? '' : 'disabled'}>读取</button>`
+      : `
+        <button type="button" class="pixel-btn pixel-btn-xs pixel-btn-primary" data-slot-save="${esc(slot.key)}">${slot.exists ? '覆盖保存' : '保存'}</button>
+        <button type="button" class="pixel-btn pixel-btn-xs" data-slot-load="${esc(slot.key)}" ${slot.exists ? '' : 'disabled'}>读取</button>
+        <button type="button" class="pixel-btn pixel-btn-xs pixel-btn-danger" data-slot-del="${esc(slot.key)}" ${slot.exists ? '' : 'disabled'}>删除</button>
+      `;
+
+    return `
+      <div class="${cls}" data-slot-card="${esc(slot.key)}">
+        <div class="save-slot-head">
+          <strong>${esc(slot.label)}</strong>
+          ${badge}
+        </div>
+        ${metaHtml}
+        <div class="btn-row">${actionsHtml}</div>
       </div>
-      <div class="field-group">
-        <label for="inp-auto-limit">每日 API 调用上限（今日已用 ${auto.apiCallsToday} / ${auto.dailyApiLimit} 次）</label>
-        <input id="inp-auto-limit" type="number" min="0" max="60" value="${auto.dailyApiLimit}">
-      </div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0 8px;cursor:pointer;">
-        <input id="chk-auto-offscreen" type="checkbox" ${auto.offscreenSummaryOnly ? 'checked' : ''}>
-        <span>玩家不在场时仅做本地摘要（不调 API，节省 Token）</span>
-      </label>
-      <div class="kpi-grid" style="margin-bottom:8px;">
-        <div class="kpi-cell">累计互动 / 本地兜底<strong>${auto.totalInteractions} / ${auto.fallbackCount} 次</strong></div>
-        <div class="kpi-cell">最近记录<strong>${esc(auto.lastInteractionSummary || '暂无')}</strong></div>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动设置</button>
-      </div>
-    </div>
+    `;
+  };
 
-    <div class="parch-box">
-      <div class="parch-title"><span>🔑 DeepSeek 浏览器直连配置</span></div>
-      <p class="parch-sub">API Key 仅保存在本机浏览器的 localStorage，绝不写入仓库、代码或导出的存档 JSON。请求直接发往 https://api.deepseek.com/chat/completions（SSE 流式）。</p>
-      <div class="field-group">
-        <label for="inp-ds-key">DeepSeek API Key</label>
-        <input id="inp-ds-key" type="password" value="${esc(currentKey)}" placeholder="sk-..." autocomplete="off">
-      </div>
-      <div class="field-group">
-        <label for="inp-ds-model">模型名（默认 ${DEFAULT_MODEL}）</label>
-        <input id="inp-ds-model" type="text" value="${esc(currentModel)}" placeholder="${DEFAULT_MODEL}">
-      </div>
-      <div class="btn-row">
-        <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-ds">保存 Key 与模型</button>
-        <button type="button" class="pixel-btn" id="btn-toggle-key-vis">显示/隐藏</button>
-      </div>
-    </div>
-
-    <div class="parch-box">
-      <div class="parch-title"><span>💾 存档管理（IndexedDB + JSON 导入导出）</span></div>
-      <p class="parch-sub">当前进度：Day ${state.clock.day} · 资金 $${state.metrics.funds.toLocaleString()} · 暴露度 ${state.metrics.exposure}。导出的存档不含 API Key。</p>
-      <div class="btn-row">
-        <button type="button" class="pixel-btn" id="btn-export-json">导出存档 JSON</button>
-        <button type="button" class="pixel-btn" id="btn-import-json">导入存档 JSON</button>
-        <input id="file-import-json" type="file" accept="application/json,.json" class="hidden">
-        <button type="button" class="pixel-btn pixel-btn-danger" id="btn-reset-save">清空存档并重开</button>
-      </div>
-    </div>
-
-    <div class="parch-box">
-      <div class="parch-title"><span>⏩ 节拍与测试快捷操作</span></div>
-      <div class="btn-row">
-        <button type="button" class="pixel-btn" id="btn-end-day">结束本日并触发批量反思</button>
-        <button type="button" class="pixel-btn" id="btn-away-summary">生成「你不在时发生了什么」补叙</button>
-      </div>
-    </div>
-  `;
-
-  const keyInput = container.querySelector('#inp-ds-key');
-  const modelInput = container.querySelector('#inp-ds-model');
-
-  container.querySelector('#btn-save-autonomy').addEventListener('click', () => {
-    const frequency = container.querySelector('#sel-auto-freq').value;
-    const rawLimit = Number(container.querySelector('#inp-auto-limit').value);
-    const dailyApiLimit = Number.isFinite(rawLimit) ? Math.max(0, Math.min(60, Math.round(rawLimit))) : 12;
-    const offscreenSummaryOnly = container.querySelector('#chk-auto-offscreen').checked;
-    auto.frequency = frequency;
-    auto.dailyApiLimit = dailyApiLimit;
-    auto.offscreenSummaryOnly = offscreenSummaryOnly;
-    onSaveAutonomy?.({ frequency, dailyApiLimit, offscreenSummaryOnly });
-  });
-
-  container.querySelector('#btn-toggle-key-vis').addEventListener('click', () => {
-    keyInput.type = keyInput.type === 'password' ? 'text' : 'password';
-  });
-
-  container.querySelector('#btn-save-ds').addEventListener('click', () => {
-    setApiKey(keyInput.value);
-    setModel(modelInput.value || DEFAULT_MODEL);
-    onSavedKey();
-  });
-
-  container.querySelector('#btn-export-json').addEventListener('click', () => {
-    const payload = exportSavePayload(state);
-    onExportSave(payload);
-  });
-
-  const fileInput = container.querySelector('#file-import-json');
-  container.querySelector('#btn-import-json').addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = validateImportedSave(JSON.parse(text));
-      onImportSave(parsed);
-    } catch (err) {
-      alert(`导入失败：${err.message}`);
+  const draw = () => {
+    const currentKey = getApiKey();
+    const masked = maskApiKey(currentKey);
+    const currentModel = getModel();
+    const currentPrompt = getCustomPrompt();
+    const modelOptions = ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'];
+    if (currentModel && !modelOptions.includes(currentModel)) {
+      modelOptions.unshift(currentModel);
     }
-  });
 
-  container.querySelector('#btn-reset-save').addEventListener('click', () => {
-    if (confirm('确定清空当前浏览器存档并从 Day 1 重新开始吗？（API Key 会保留）')) {
-      onResetAll();
+    const fallbackHtml = currentStorage?.usingFallback
+      ? `<div class="status-banner warn">⚠ ${esc(currentStorage.notice || 'IndexedDB 不可用，已回落到 localStorage 存储。')}</div>`
+      : '';
+
+    const slotsHtml = currentSlots.length > 0
+      ? currentSlots.map(renderSlotCardHtml).join('')
+      : '<p class="parch-sub">正在读取槽位信息…</p>';
+
+    container.innerHTML = `
+      <div class="parch-box">
+        <div class="parch-title"><span>🔑 DeepSeek 连接设置（设备级 · 不进存档）</span></div>
+        <p class="parch-sub">Key 与自定义 Prompt 仅存本机 localStorage；刷新页面、清空存档、导入存档均不会丢失，导出存档 JSON 默认不含 Key 和 Prompt。</p>
+        <div class="key-status-bar ${masked ? 'saved' : ''}">
+          <span>${masked ? `已保存：<code>${esc(masked)}</code>（仅露末 4 位）` : '当前未保存 API Key'}</span>
+          ${masked ? '<button type="button" class="pixel-btn pixel-btn-xs pixel-btn-danger" id="btn-clear-ds">清除 Key</button>' : ''}
+        </div>
+        <div class="field-group">
+          <label for="inp-ds-key">${masked ? '更新 API Key（留空则保留当前 Key）' : '输入 DeepSeek API Key'}</label>
+          <input id="inp-ds-key" type="password" value="" placeholder="${masked ? '输入新 Key 覆盖，留空不改' : 'sk-...'}" autocomplete="off">
+        </div>
+        <div class="field-group">
+          <label for="sel-ds-model">模型选择（默认 ${DEFAULT_MODEL}）</label>
+          <select id="sel-ds-model" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
+            ${modelOptions.map((m) => `<option value="${esc(m)}" ${currentModel === m ? 'selected' : ''}>${esc(m)}${m === DEFAULT_MODEL ? '（默认推荐）' : ''}</option>`).join('')}
+          </select>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-ds">保存 Key 与模型</button>
+          <button type="button" class="pixel-btn" id="btn-test-ds">测试连接</button>
+          <button type="button" class="pixel-btn" id="btn-toggle-key-vis">显示/隐藏</button>
+        </div>
+        ${testMsg ? `<div id="ds-test-status" class="status-banner ${esc(testKind)}">${esc(testMsg)}</div>` : '<div id="ds-test-status" class="hidden"></div>'}
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>✍ 自定义 Prompt（设备级 · 不进存档）</span></div>
+        <p class="parch-sub">追加到 NPC 对话、NPC 自主互动与每日反思的 system prompt 末尾；优先级低于人物设定、双身份隔离与硬规则（成年男性、无女性/未成年、无烟草等不可覆盖）。</p>
+        <textarea id="inp-custom-prompt" class="prompt-textarea" rows="4" maxlength="${CUSTOM_PROMPT_MAX_LEN}" placeholder="默认为空。可填写额外文风偏好，例如：对白更冷峻克制，多写微表情与停顿。">${esc(currentPrompt)}</textarea>
+        <div class="prompt-counter-row">
+          <span>留空即默认无附加指令</span>
+          <span id="custom-prompt-count">${currentPrompt.length} / ${CUSTOM_PROMPT_MAX_LEN} 字</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-prompt">保存 Prompt</button>
+          <button type="button" class="pixel-btn" id="btn-clear-prompt">清空</button>
+          <button type="button" class="pixel-btn" id="btn-reset-prompt">恢复默认</button>
+        </div>
+      </div>
+
+      <div class="parch-box" id="settings-save-section">
+        <div class="parch-title"><span>💾 存档槽位与导入导出（自动 + 3 手动槽）</span></div>
+        ${fallbackHtml}
+        <p class="parch-sub">读取手动槽或导入 JSON 前会自动把当前进度备份到「自动存档」防手滑；自动存档仅可读取，不可手动覆盖。</p>
+        <div class="save-slot-grid">${slotsHtml}</div>
+        <div class="btn-row" style="margin-top:4px;">
+          <button type="button" class="pixel-btn" id="btn-export-json">导出存档 JSON</button>
+          <button type="button" class="pixel-btn" id="btn-import-json">导入存档 JSON</button>
+          <input id="file-import-json" type="file" accept="application/json,.json" class="hidden">
+          <button type="button" class="pixel-btn pixel-btn-danger" id="btn-reset-save">清空当前进度重开</button>
+        </div>
+        ${importErr ? `<div id="save-import-error" class="status-banner err">${esc(importErr)}</div>` : ''}
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>🤖 NPC 自主互动与 API 成本控制</span></div>
+        <p class="parch-sub">参考 Generative Agents 闭环（感知→对话→记忆→关系→计划调整→每日反思）。无 Key、达上限或失败时自动用本地分层模板兜底，绝不卡死。</p>
+        <div class="field-group">
+          <label for="sel-auto-freq">自主互动频率</label>
+          <select id="sel-auto-freq" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
+            <option value="off" ${auto.frequency === 'off' ? 'selected' : ''}>关闭（暂停 NPC 自主碰面）</option>
+            <option value="low" ${auto.frequency === 'low' ? 'selected' : ''}>低（约每 120 游戏分钟 1 次）</option>
+            <option value="medium" ${auto.frequency === 'medium' ? 'selected' : ''}>中（约每 75 游戏分钟 1 次，推荐）</option>
+            <option value="high" ${auto.frequency === 'high' ? 'selected' : ''}>高（约每 40 游戏分钟 1 次）</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="inp-auto-limit">每日 API 调用上限（今日已用 ${auto.apiCallsToday} / ${auto.dailyApiLimit} 次）</label>
+          <input id="inp-auto-limit" type="number" min="0" max="60" value="${auto.dailyApiLimit}">
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0 8px;cursor:pointer;">
+          <input id="chk-auto-offscreen" type="checkbox" ${auto.offscreenSummaryOnly ? 'checked' : ''}>
+          <span>玩家不在场时仅做本地摘要（不调 API，节省 Token）</span>
+        </label>
+        <div class="kpi-grid" style="margin-bottom:8px;">
+          <div class="kpi-cell">累计互动 / 本地兜底<strong>${auto.totalInteractions} / ${auto.fallbackCount} 次</strong></div>
+          <div class="kpi-cell">最近记录<strong>${esc(auto.lastInteractionSummary || '暂无')}</strong></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动设置</button>
+        </div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>⏩ 节拍与测试快捷操作</span></div>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn" id="btn-end-day">结束本日并触发批量反思</button>
+          <button type="button" class="pixel-btn" id="btn-away-summary">生成「你不在时发生了什么」补叙</button>
+        </div>
+      </div>
+    `;
+
+    // Bind DeepSeek Key / Model
+    const keyInput = container.querySelector('#inp-ds-key');
+    const modelSel = container.querySelector('#sel-ds-model');
+
+    container.querySelector('#btn-toggle-key-vis')?.addEventListener('click', () => {
+      keyInput.type = keyInput.type === 'password' ? 'text' : 'password';
+    });
+
+    container.querySelector('#btn-save-ds')?.addEventListener('click', () => {
+      const typed = keyInput.value.trim();
+      if (typed) setApiKey(typed);
+      setModel(modelSel.value || DEFAULT_MODEL);
+      testMsg = '';
+      testKind = '';
+      onSavedKey?.({ updatedKey: Boolean(typed), hasKey: Boolean(getApiKey()), model: getModel() });
+      draw();
+    });
+
+    container.querySelector('#btn-clear-ds')?.addEventListener('click', () => {
+      if (!confirm('确定清除本机保存的 DeepSeek API Key 吗？（不会影响游戏存档）')) return;
+      clearApiKey();
+      testMsg = '已清除本机 API Key。';
+      testKind = 'warn';
+      onClearedKey?.();
+      draw();
+    });
+
+    container.querySelector('#btn-test-ds')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const typed = keyInput.value.trim();
+      const candidateKey = typed || getApiKey();
+      const candidateModel = modelSel.value || getModel();
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+      testMsg = '正在发送最小连接测试请求…';
+      testKind = '';
+      const statusEl = container.querySelector('#ds-test-status');
+      if (statusEl) {
+        statusEl.className = 'status-banner';
+        statusEl.textContent = testMsg;
+      }
+      const res = await testDeepSeekConnection({ apiKey: candidateKey, model: candidateModel });
+      testMsg = res.ok ? `✓ ${res.message}` : `✗ ${res.error}`;
+      testKind = res.ok ? 'ok' : 'err';
+      draw();
+    });
+
+    // Bind Custom Prompt
+    const promptInput = container.querySelector('#inp-custom-prompt');
+    const countEl = container.querySelector('#custom-prompt-count');
+    promptInput?.addEventListener('input', () => {
+      if (countEl) countEl.textContent = `${promptInput.value.length} / ${CUSTOM_PROMPT_MAX_LEN} 字`;
+    });
+
+    container.querySelector('#btn-save-prompt')?.addEventListener('click', () => {
+      const saved = setCustomPrompt(promptInput.value);
+      onSavedPrompt?.(saved);
+      draw();
+    });
+
+    container.querySelector('#btn-clear-prompt')?.addEventListener('click', () => {
+      clearCustomPrompt();
+      onSavedPrompt?.('');
+      draw();
+    });
+
+    container.querySelector('#btn-reset-prompt')?.addEventListener('click', () => {
+      clearCustomPrompt();
+      onSavedPrompt?.('');
+      draw();
+    });
+
+    // Bind Save Slots
+    container.querySelectorAll('[data-slot-save]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slotKey = btn.dataset.slotSave;
+        const existing = currentSlots.find((s) => s.key === slotKey);
+        if (existing?.exists && !confirm(`确定覆盖「${existing.label}」（Day ${existing.meta?.day} ${existing.meta?.clockText}）吗？`)) {
+          return;
+        }
+        const res = await onSaveSlot?.(slotKey);
+        if (res?.slots) currentSlots = res.slots;
+        if (res?.storageStatus) currentStorage = res.storageStatus;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-slot-load]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slotKey = btn.dataset.slotLoad;
+        const existing = currentSlots.find((s) => s.key === slotKey);
+        if (!existing?.exists) return;
+        const msg = existing.isAuto
+          ? `确定读取「自动存档」（Day ${existing.meta?.day} ${existing.meta?.clockText}）吗？当前未保存改动将被替换。`
+          : `确定读取「${existing.label}」（Day ${existing.meta?.day} ${existing.meta?.clockText}）吗？读取前会把当前进度自动备份至「自动存档」。`;
+        if (!confirm(msg)) return;
+        await onLoadSlot?.(slotKey);
+      });
+    });
+
+    container.querySelectorAll('[data-slot-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slotKey = btn.dataset.slotDel;
+        const existing = currentSlots.find((s) => s.key === slotKey);
+        if (!existing?.exists) return;
+        if (!confirm(`确定删除「${existing.label}」（Day ${existing.meta?.day} ${existing.meta?.clockText}）吗？删除后无法恢复。`)) {
+          return;
+        }
+        const res = await onDeleteSlot?.(slotKey);
+        if (res?.slots) currentSlots = res.slots;
+        if (res?.storageStatus) currentStorage = res.storageStatus;
+        draw();
+      });
+    });
+
+    // Bind JSON export/import/reset
+    container.querySelector('#btn-export-json')?.addEventListener('click', () => {
+      const payload = exportSavePayload(state);
+      onExportSave?.(payload);
+    });
+
+    const fileInput = container.querySelector('#file-import-json');
+    container.querySelector('#btn-import-json')?.addEventListener('click', () => fileInput.click());
+    fileInput?.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      importErr = '';
+      try {
+        const text = await file.text();
+        let rawJson;
+        try {
+          rawJson = JSON.parse(text);
+        } catch {
+          throw new Error('JSON 解析失败：文件损坏或不是有效的 JSON 格式。');
+        }
+        const parsed = validateImportedSave(rawJson);
+        await onImportSave?.(parsed);
+      } catch (err) {
+        importErr = `导入被拒绝：${err.message}`;
+        draw();
+      }
+    });
+
+    container.querySelector('#btn-reset-save')?.addEventListener('click', () => {
+      if (confirm('确定清空当前进度并从 Day 1 重新开始吗？（手动槽位 1~3、API Key 与自定义 Prompt 会保留）')) {
+        onResetAll?.();
+      }
+    });
+
+    // Bind Autonomy
+    container.querySelector('#btn-save-autonomy')?.addEventListener('click', () => {
+      const frequency = container.querySelector('#sel-auto-freq').value;
+      const rawLimit = Number(container.querySelector('#inp-auto-limit').value);
+      const dailyApiLimit = Number.isFinite(rawLimit) ? Math.max(0, Math.min(60, Math.round(rawLimit))) : 12;
+      const offscreenSummaryOnly = container.querySelector('#chk-auto-offscreen').checked;
+      auto.frequency = frequency;
+      auto.dailyApiLimit = dailyApiLimit;
+      auto.offscreenSummaryOnly = offscreenSummaryOnly;
+      onSaveAutonomy?.({ frequency, dailyApiLimit, offscreenSummaryOnly });
+    });
+
+    container.querySelector('#btn-end-day')?.addEventListener('click', () => onEndDayNow?.());
+    container.querySelector('#btn-away-summary')?.addEventListener('click', () => onRunAwayTest?.());
+  };
+
+  draw();
+
+  return {
+    updateSlots(nextSlots, nextStorage) {
+      currentSlots = nextSlots;
+      if (nextStorage) currentStorage = nextStorage;
+      draw();
     }
-  });
-
-  container.querySelector('#btn-end-day').addEventListener('click', () => onEndDayNow());
-  container.querySelector('#btn-away-summary').addEventListener('click', () => onRunAwayTest());
+  };
 }
 
 export function renderWelcomeModal(container, { onSaveAndEnter, onEnterWithoutKey }) {

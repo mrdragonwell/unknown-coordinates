@@ -2,9 +2,11 @@
 
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 export const DEFAULT_MODEL = 'deepseek-flash';
+export const CUSTOM_PROMPT_MAX_LEN = 1200;
 
 const KEY_STORAGE = 'uc_deepseek_api_key';
 const MODEL_STORAGE = 'uc_deepseek_model';
+const CUSTOM_PROMPT_STORAGE = 'uc_custom_prompt';
 
 export function getApiKey() {
   try {
@@ -24,6 +26,21 @@ export function setApiKey(key) {
   }
 }
 
+export function clearApiKey() {
+  try {
+    localStorage.removeItem(KEY_STORAGE);
+  } catch {
+    // ignore
+  }
+}
+
+export function maskApiKey(key) {
+  const clean = String(key || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '•'.repeat(clean.length);
+  return `••••••••${clean.slice(-4)}`;
+}
+
 export function getModel() {
   try {
     return (localStorage.getItem(MODEL_STORAGE) || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
@@ -38,6 +55,95 @@ export function setModel(model) {
     localStorage.setItem(MODEL_STORAGE, clean);
   } catch {
     // ignore
+  }
+}
+
+export function getCustomPrompt() {
+  try {
+    return String(localStorage.getItem(CUSTOM_PROMPT_STORAGE) || '').trim().slice(0, CUSTOM_PROMPT_MAX_LEN);
+  } catch {
+    return '';
+  }
+}
+
+export function setCustomPrompt(text) {
+  try {
+    const clean = String(text || '').trim().slice(0, CUSTOM_PROMPT_MAX_LEN);
+    if (clean) localStorage.setItem(CUSTOM_PROMPT_STORAGE, clean);
+    else localStorage.removeItem(CUSTOM_PROMPT_STORAGE);
+    return clean;
+  } catch {
+    return '';
+  }
+}
+
+export function clearCustomPrompt() {
+  try {
+    localStorage.removeItem(CUSTOM_PROMPT_STORAGE);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Minimal connectivity verification call against DeepSeek chat/completions endpoint.
+ * Never echoes the API key in returned error messages.
+ */
+export async function testDeepSeekConnection({
+  apiKey = getApiKey(),
+  model = getModel(),
+  endpoint = DEEPSEEK_ENDPOINT,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 12000
+} = {}) {
+  const key = String(apiKey || '').trim();
+  if (!key) {
+    return { ok: false, error: '未填写 API Key，请先输入并保存后再测试。' };
+  }
+  const safeModel = String(model || '').trim() || DEFAULT_MODEL;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const startedAt = Date.now();
+  try {
+    const res = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`
+      },
+      body: JSON.stringify({
+        model: safeModel,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 4,
+        temperature: 0,
+        stream: false
+      }),
+      signal: controller?.signal
+    });
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    if (!res.ok) {
+      const rawErr = (await res.text().catch(() => '')).replaceAll(key, '[REDACTED]').slice(0, 140);
+      let reason = `HTTP ${res.status}${rawErr ? `：${rawErr}` : ''}`;
+      if (res.status === 401) reason = '认证失败（HTTP 401）：API Key 无效或已过期。';
+      else if (res.status === 402) reason = '配额不足（HTTP 402）：账户余额不足。';
+      else if (res.status === 404) reason = `模型不可用（HTTP 404）：未找到模型 ${safeModel}。`;
+      else if (res.status === 429) reason = '请求受限（HTTP 429）：触发频率限制，请稍后重试。';
+      return { ok: false, status: res.status, latencyMs, error: reason };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      model: safeModel,
+      latencyMs,
+      message: `连接成功（${safeModel} · ${latencyMs} ms）`
+    };
+  } catch (err) {
+    const msg = err?.name === 'AbortError'
+      ? `请求超时（>${Math.round(timeoutMs / 1000)}s），请检查网络。`
+      : `网络异常：${String(err?.message || err).replaceAll(key, '[REDACTED]').slice(0, 120)}`;
+    return { ok: false, error: msg };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
