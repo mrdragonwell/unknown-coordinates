@@ -31,13 +31,21 @@ import {
 import {
   ensureAutonomyState,
   getInteractionIntervalMin,
+  getSeekIntervalMin,
   canCallAutonomyApi,
   classifyInteractionPair,
   findAutonomousInteractionPair,
   generateFallbackInteraction,
   applyInteractionOutcome,
   getNpcRelation,
-  describeRelationTone
+  describeRelationTone,
+  computeRelationshipStages,
+  evaluateRelationshipStages,
+  getUnlockedInteractions,
+  evaluateSeekAccess,
+  scoreSeekCandidate,
+  tryStartProactiveSeek,
+  resolveSeekTargetAvailability
 } from '../js/sim/npc_autonomy.js';
 import { stepSimulation, advanceClockByMinutes, triggerNextBuyerEvent, resolveBuyerChoice } from '../js/sim/simulation.js';
 import { buildDialogueMessages, buildNpcInteractionMessages, buildDailyReflectionMessages, appendCustomPrompt } from '../js/llm/prompts.js';
@@ -1100,6 +1108,140 @@ test('Multi-slot Saves, Migration, Fallback & Validation: primary_save->autosave
   assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), economy: 'corrupt' }), /economy/);
   assert.throws(() => validateImportedSave({ ...exportSavePayload(stateA), dungeon: [] }), /dungeon/);
 });
+
+test('Proactive Seeking & Relationship Stages: 3-line stages, hysteresis, key events, unlocks, spatial constraints, availability, cooldowns & reflection feedback', () => {
+  const data = loadData();
+  const state = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+
+  // 1) Starter explicit stages initialized cleanly without spam
+  const relEJ = getNpcRelation(state, 'ethan', 'jason');
+  const relJL = getNpcRelation(state, 'jason', 'leon');
+  assert.equal(relEJ.bondStage, '亲近');
+  assert.equal(relJL.conflictStage, '警惕');
+  assert.equal(relJL.aweStage, '敬畏');
+  assert.equal(state.relationshipEvents.length, 0);
+
+  // 2) Hysteresis anti-jitter on bond line (试探 -> 熟悉 enter >= 46 & count >= 1, exit < 39)
+  const relEN = getNpcRelation(state, 'jason', 'nolan');
+  assert.equal(relEN.bondStage, '试探');
+  relEN.trust = 48;
+  relEN.closeness = 48;
+  relEN.count = 1;
+  const upTrans = evaluateRelationshipStages(state, 'jason', 'nolan', { emitLog: true, reason: '试探' });
+  assert.ok(upTrans.some((t) => t.line === '亲近线' && t.to === '熟悉'));
+  assert.equal(relEN.bondStage, '熟悉');
+  assert.ok(relEN.keyEvents.length >= 1);
+  assert.ok(state.logs.some((l) => l.category === 'relationship' && l.text.includes('熟悉')));
+  assert.ok(state.npcs.jason.memories.some((m) => m.tags.includes('关系阶段')));
+
+  // Slight dip to 42 stays 熟悉 (no jitter!)
+  relEN.trust = 42;
+  relEN.closeness = 42;
+  const hold = computeRelationshipStages(relEN);
+  assert.equal(hold.bondStage, '熟悉');
+
+  // Drop below 39 falls back to 试探
+  relEN.trust = 35;
+  relEN.closeness = 35;
+  const drop = computeRelationshipStages(relEN);
+  assert.equal(drop.bondStage, '试探');
+
+  // Verify unlocked interactions across all 3 lines
+  assert.ok(getUnlockedInteractions({ bondStage: '试探', conflictStage: '无', aweStage: '无感' }).some((u) => u.label.includes('打听')));
+  assert.ok(getUnlockedInteractions({ bondStage: '熟悉', conflictStage: '无', aweStage: '无感' }).some((u) => u.label.includes('互相扶持')));
+  assert.ok(getUnlockedInteractions({ bondStage: '亲近', conflictStage: '无', aweStage: '无感' }).some((u) => u.label.includes('高张力加成')));
+  assert.ok(getUnlockedInteractions({ bondStage: '羁绊', conflictStage: '无', aweStage: '无感' }).some((u) => u.label.includes('寻人优先')));
+  assert.ok(getUnlockedInteractions({ bondStage: '陌生', conflictStage: '敌对', aweStage: '无感' }).some((u) => u.label.includes('冲突/告密')));
+  assert.ok(getUnlockedInteractions({ bondStage: '陌生', conflictStage: '无', aweStage: '臣服' }).some((u) => u.label.includes('主动汇报')));
+
+  // 3) Seeking toggle & intervals
+  state.autonomy.seekEnabled = false;
+  assert.equal(getSeekIntervalMin(state.autonomy), Infinity);
+  assert.equal(tryStartProactiveSeek(state, data), null);
+  state.autonomy.seekEnabled = true;
+  state.autonomy.seekFrequency = 'high';
+  assert.equal(getSeekIntervalMin(state.autonomy), 45);
+
+  // 4) Spatial & hierarchy access constraints
+  advanceClockByMinutes(state, data, 200); // Day 1 10:50 Jason awake
+  state.npcs.ethan.zone = 'containment'; state.npcs.ethan.sleeping = false;
+  state.npcs.nolan.zone = 'containment'; state.npcs.nolan.sleeping = false;
+  state.npcs.marco.zone = 'facility_office'; state.npcs.marco.sleeping = false;
+  state.npcs.leon.zone = 'training_ground'; state.npcs.leon.sleeping = false;
+  state.npcs.jason.zone = 'containment'; state.npcs.jason.sleeping = false;
+
+  const cellBar = evaluateSeekAccess(state, data, 'ethan', 'nolan');
+  assert.equal(cellBar.allowed, true);
+  assert.equal(cellBar.mode, 'cell_bar');
+
+  const captiveBlocked = evaluateSeekAccess(state, data, 'ethan', 'marco');
+  assert.equal(captiveBlocked.allowed, false);
+  assert.equal(captiveBlocked.reason, 'captive_restricted');
+
+  const staffAllowed = evaluateSeekAccess(state, data, 'leon', 'jason');
+  assert.equal(staffAllowed.allowed, true);
+  assert.equal(staffAllowed.mode, 'cell_visit');
+
+  state.npcs.marco.zone = 'ag_dojo';
+  const crossBoundary = evaluateSeekAccess(state, data, 'leon', 'marco');
+  assert.equal(crossBoundary.allowed, false);
+  assert.equal(crossBoundary.reason, 'persona_boundary');
+  state.npcs.marco.zone = 'facility_office';
+
+  // 5) Bond stage & reflection judgement memory boost target selection score
+  const relEthanNolan = getNpcRelation(state, 'ethan', 'nolan');
+  relEthanNolan.trust = 85; relEthanNolan.closeness = 85; relEthanNolan.count = 6;
+  relEthanNolan.bondStage = '羁绊';
+  const scoreBeforeMem = scoreSeekCandidate(state, data, 'ethan', 'nolan').score;
+  addMemory(state, 'ethan', {
+    text: '第 1 天总结：觉得 Nolan 可靠，遇到麻烦可以优先找他。',
+    importance: 8,
+    tags: ['每日反思', '关系判断', 'Nolan'],
+    personaContext: 'molong'
+  });
+  const scoreAfterMem = scoreSeekCandidate(state, data, 'ethan', 'nolan').score;
+  assert.ok(scoreAfterMem > scoreBeforeMem);
+
+  // 6) Proactive seek logs motive & handles sleeping/sedated reschedule + busy wait/abort
+  state.npcs.nolan.sleeping = true;
+  const deferred = tryStartProactiveSeek(state, data, { forcedActorId: 'ethan', forcedTargetId: 'nolan' });
+  assert.equal(deferred.deferred, true);
+  assert.ok(state.npcs.ethan.memories.some((m) => m.tags.includes('改期') && m.text.includes('Nolan')));
+  // Cooldown blocks immediate re-seek on same pair
+  assert.equal(tryStartProactiveSeek(state, data, { forcedActorId: 'ethan', forcedTargetId: 'nolan' }), null);
+
+  // Clear cooldown and test busy wait -> abort after 10 game mins
+  state.autonomy.seekCooldowns = {};
+  state.npcs.nolan.sleeping = false;
+  state.npcs.nolan.interactionTimer = 5;
+  const seek = tryStartProactiveSeek(state, data, { forcedActorId: 'ethan', forcedTargetId: 'nolan' });
+  assert.ok(seek && !seek.deferred);
+  assert.ok(state.logs[0].text.includes('主动去找 Nolan'));
+  assert.equal(resolveSeekTargetAvailability(state, seek, data), 'wait');
+  state.clock.minute += 12; // advance wait past 10m threshold
+  assert.equal(resolveSeekTargetAvailability(state, seek, data), 'abort');
+  assert.ok(state.npcs.ethan.memories.some((m) => m.tags.includes('放弃')));
+
+  // 7) Daily reflection extracts relationship judgement & prompt carries seek motive
+  state.autonomy.seekCooldowns = {};
+  state.npcs.nolan.interactionTimer = 0;
+  const pair = {
+    zoneId: 'containment', zoneName: '收容区', zoneGroup: 'facility_containment',
+    a: 'ethan', b: 'nolan', kind: 'captive_bond_rival', label: '亲近（主动寻人）',
+    seekMotive: '亲近', seekReason: '牵挂羁绊同伴', unlockedAction: 'bond_exclusive', playerPresent: true
+  };
+  const fb = generateFallbackInteraction(state, data, pair);
+  applyInteractionOutcome(state, data, pair, fb.lineA, fb.lineB, { usedApi: false, summary: fb.summary });
+
+  const ethanCard = data.characters.find((c) => c.id === 'ethan');
+  const nolanCard = data.characters.find((c) => c.id === 'nolan');
+  const motiveMsgs = buildNpcInteractionMessages({ charA: ethanCard, charB: nolanCard, pair, day: 1, timeStr: '11:00' });
+  assert.ok(motiveMsgs[0].content.includes('主动寻人动机：亲近'));
+
+  runFallbackDailyReflection(state);
+  assert.ok(state.npcs.ethan.memories.some((m) => m.tags.includes('关系判断') && m.text.includes('可靠')));
+});
+
 
 
 

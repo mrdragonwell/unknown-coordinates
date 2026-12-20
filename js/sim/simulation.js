@@ -6,7 +6,16 @@ import { clamp } from './relationships.js';
 import { getTensionTier } from './settlement.js';
 import { tickDungeonSimulation, getAbsoluteMinutes } from './dungeon.js';
 import { getEconomyConfig, computeReserveRefillRatePerHour, recordBacklogLoss } from './economy.js';
-import { ensureAutonomyState, getInteractionIntervalMin, findAutonomousInteractionPair } from './npc_autonomy.js';
+import {
+  ensureAutonomyState,
+  getInteractionIntervalMin,
+  getSeekIntervalMin,
+  findAutonomousInteractionPair,
+  tryStartProactiveSeek,
+  resolveSeekTargetAvailability,
+  evaluateSeekAccess,
+  classifyInteractionPair
+} from './npc_autonomy.js';
 
 /**
  * Simple tile collision check inside the active zone
@@ -218,14 +227,24 @@ export function stepSimulation(state, data, realDtSec) {
       }
     }
 
+    // Proactive social seeking intent generation (separate toggle & frequency)
+    const seekIntervalMin = getSeekIntervalMin(auto);
+    if (Number.isFinite(seekIntervalMin) && currTotalMin - (auto.lastSeekMinute || 0) >= seekIntervalMin) {
+      const seekRes = tryStartProactiveSeek(state, data);
+      if (seekRes && !seekRes.deferred) {
+        emitted.push({ type: 'seek_started', seek: seekRes });
+      }
+    }
+
     // Day rollover -> trigger end-of-day batch reflection
     if (newDay > prevDay) {
       emitted.push({ type: 'day_end', completedDay: prevDay, newDay });
     }
   }
 
-  // Sync schedules (with temporary planOverrides from interactions) & smoothly walk residents
+  // Sync schedules (with temporary planOverrides & active proactive seeks) & smoothly walk residents
   const nowAbsMin = getAbsoluteMinutes(state);
+  const autoState = ensureAutonomyState(state);
   if (state.planOverrides) {
     for (const [oid, ov] of Object.entries(state.planOverrides)) {
       if (!ov || ov.expiresAtMin <= nowAbsMin) delete state.planOverrides[oid];
@@ -248,6 +267,73 @@ export function stepSimulation(state, data, realDtSec) {
     if (ch.id === 'justin' && state.controlMode === 'control') {
       moveEntityTowardTarget(npc, zoneById[npc.zone], realDtSec, 4.2);
       continue;
+    }
+
+    // Active proactive seek overrides normal idle wander while respecting spatial/availability rules
+    const seek = ch.id !== 'justin' ? autoState.activeSeeks?.[ch.id] : null;
+    if (seek && !npc.sleeping && !npc.sedated) {
+      const targetNpc = state.npcs[seek.targetId];
+      if (!targetNpc || nowAbsMin >= seek.expiresAtMin) {
+        delete autoState.activeSeeks[ch.id];
+      } else {
+        const access = evaluateSeekAccess(state, data, ch.id, seek.targetId);
+        if (!access.allowed) {
+          delete autoState.activeSeeks[ch.id];
+        } else {
+          const targetName = seek.targetId === 'justin' ? '墨龙' : (targetNpc.shortName || seek.targetId);
+          seek.targetZoneId = access.targetZoneId;
+          seek.mode = access.mode;
+          seek.isCrossCellBar = access.mode === 'cell_bar';
+          npc.activity = `去找${targetName}：${seek.motive}`;
+          npc.activityIcon = '🚶';
+
+          const tZone = zoneById[seek.targetZoneId];
+          if (npc.zone !== seek.targetZoneId && tZone) {
+            npc.zone = seek.targetZoneId;
+            const spawn = tZone.spawn || { x: 8, y: 7 };
+            const safeEntry = findNearestWalkable(tZone, spawn.x + 0.5, spawn.y + 0.5);
+            npc.x = safeEntry.x;
+            npc.y = safeEntry.y;
+            npc.targetX = safeEntry.x;
+            npc.targetY = safeEntry.y;
+            npc.moving = false;
+          } else if (tZone) {
+            const dist = Math.hypot(npc.x - targetNpc.x, npc.y - targetNpc.y);
+            const meetDist = seek.isCrossCellBar ? 4.4 : 2.3;
+            if (dist > meetDist) {
+              const offsetX = targetNpc.x > npc.x ? -1.5 : 1.5;
+              const safe = findNearestWalkable(tZone, targetNpc.x + offsetX, targetNpc.y);
+              npc.targetX = safe.x;
+              npc.targetY = safe.y;
+              moveEntityTowardTarget(npc, tZone, realDtSec, 2.2);
+            } else {
+              npc.moving = false;
+              const avail = resolveSeekTargetAvailability(state, seek, data);
+              if (avail === 'ready') {
+                delete autoState.activeSeeks[ch.id];
+                const meta = classifyInteractionPair(ch.id, seek.targetId, tZone.group);
+                emitted.push({
+                  type: 'npc_interaction',
+                  pair: {
+                    zoneId: tZone.id,
+                    zoneName: tZone.name || tZone.id,
+                    zoneGroup: tZone.group || 'facility_containment',
+                    a: ch.id,
+                    b: seek.targetId,
+                    kind: meta.kind,
+                    label: `${seek.motive}（主动寻人）`,
+                    seekMotive: seek.motive,
+                    seekReason: seek.reason,
+                    unlockedAction: seek.unlockedAction || '',
+                    playerPresent: state.activeZoneId === tZone.id
+                  }
+                });
+              }
+            }
+          }
+          continue;
+        }
+      }
     }
 
     const baseSlot = findSlotForHour(data.schedules[ch.id] || [], state.clock.day, state.clock.hour);

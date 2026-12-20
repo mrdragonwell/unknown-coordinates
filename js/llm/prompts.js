@@ -152,14 +152,15 @@ export function buildNpcInteractionMessages({
   const isolationRule = crossLineMerged
     ? '（已触发串线，可隐约提及疑惑，但不要直白说明设施位置。）'
     : '严禁把天使林的 Justin 与面具墨龙联系起来，禁止任何身份串线或猜出两人是同一人。';
+  const seekLine = pair.seekMotive ? `\n主动寻人动机：${pair.seekMotive}（${pair.seekReason || '主动前来交谈'}）` : '';
 
   const systemPrompt = `你是《坐标不明》秘密设施模拟器的 NPC 偶遇短对白生成器（基于关系、记忆与当前状态的真实延续，而非空泛寒暄）。
-地点：${pair.zoneName}，时间 Day ${day} ${timeStr}，互动类型：${pair.label}。
+地点：${pair.zoneName}，时间 Day ${day} ${timeStr}，互动类型：${pair.label}。${seekLine}
 角色A：${charA.cnName}（${charA.age}岁成年男性，${charA.role}，${charA.speechStyle}）｜近期记忆：${memAStr}
 角色B：${charB.cnName}（${charB.age}岁成年男性，${charB.role}，${charB.speechStyle}）｜近期记忆：${memBStr}
 双方关系定性：${relTone}；B 当前状态：张力${tensionLabelB}、压力${stressLabelB}、纪律${discLabelB}。
 硬约束：所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年；文案保持含蓄克制，绝不露骨描写，不出现百分比数值或面板术语，无烟草，不编造 Justin 姓氏。${isolationRule}
-请生成两人面对面停下后的极短 2 句自然对话（每句 10~22 字，要呼应层级/关系/记忆/当前状态），格式严格为两行：
+请生成两人面对面停下后的极短 2 句自然对话（每句 10~22 字，要呼应层级/关系/记忆/动机/当前状态），格式严格为两行：
 A: ...
 B: ...`;
 
@@ -197,13 +198,13 @@ export function buildDailyReflectionMessages(state, characters, customPrompt) {
       parts.push(todayMsgs.slice(-4).map((m) => `${m.role === 'user' ? '玩家' : ch.name}:${m.content.slice(0, 40)}`).join(' | '));
     }
     if (peerInts.length > 0) {
-      parts.push(`NPC互动:${peerInts.slice(0, 3).map((it) => `${it.label}(${it.summary.slice(0, 32)})`).join('；')}`);
+      parts.push(`NPC互动:${peerInts.slice(0, 3).map((it) => `${it.seekMotive || it.label}(${it.summary.slice(0, 32)})`).join('；')}`);
     }
     summaries.push(`${ch.id}(${ch.name}): ${parts.join(' / ')}`);
   }
   if (summaries.length === 0) return null;
 
-  const systemPrompt = `你是《坐标不明》小镇的每日结束反思引擎。所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年。请根据 Day ${day} 各居民与玩家及彼此之间的互动摘要，为有互动的每位居民提炼 1 条高重要度长期记忆（每条不超过 40 字，便于隔天在对话中自然提起，严禁串线、烟草或 Justin 姓氏）。
+  const systemPrompt = `你是《坐标不明》小镇的每日结束反思引擎。所有角色均为成年男性，不得生成女性或未成年角色、不得把任何角色写成女性或未成年。请根据 Day ${day} 各居民与玩家及彼此之间的互动摘要，为有互动的每位居民提炼 1 条高重要度长期记忆与关系判断（例如『觉得 Nolan 可靠』『觉得 Marco 棘手需防备』，每条不超过 42 字，便于隔天在对话与主动寻人中复用，严禁串线、烟草或 Justin 姓氏）。
 仅输出合法 JSON 数组，不要 Markdown 代码块，格式：[{"npcId":"jason","text":"...","importance":8}]`;
 
   return [

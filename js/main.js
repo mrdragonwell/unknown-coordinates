@@ -600,7 +600,8 @@ class UnknownCoordinatesApp {
         storageStatus: getStorageStatus(),
         onSaveAutonomy: (cfg) => {
           const labelMap = { off: '关', low: '低', medium: '中', high: '高' };
-          showToast(`自主互动已保存：频率 ${labelMap[cfg.frequency] || cfg.frequency} · API 上限 ${cfg.dailyApiLimit}/天${cfg.offscreenSummaryOnly ? ' · 不在场仅摘要' : ''}`);
+          const seekNote = cfg.seekEnabled ? `寻人:${labelMap[cfg.seekFrequency] || cfg.seekFrequency}` : '寻人:关';
+          showToast(`自主互动已保存：偶遇 ${labelMap[cfg.frequency] || cfg.frequency} · ${seekNote} · API 上限 ${cfg.dailyApiLimit}/天`);
           this.persistNow();
         },
         onSavedKey: ({ updatedKey, model }) => {
@@ -743,6 +744,11 @@ class UnknownCoordinatesApp {
         }
       } else if (ev.type === 'backlog_loss') {
         showToast(`⚠ 积压损耗：${ev.log.text.slice(0, 32)}…（损 ${formatMl(ev.lossDeciml)}，未入账）`, 4200);
+      } else if (ev.type === 'seek_started') {
+        const s = ev.seek;
+        const aName = this.state.npcs[s.actorId]?.shortName || s.actorId;
+        const tName = s.targetId === 'justin' ? '墨龙' : (this.state.npcs[s.targetId]?.shortName || s.targetId);
+        showToast(`🚶 ${aName} 主动去找 ${tName}（${s.motive}）`, 2800);
       } else if (ev.type === 'day_end') {
         await this.runDailyReflection(ev.completedDay);
       } else if (ev.type === 'npc_interaction' || ev.type === 'ambient_chat') {

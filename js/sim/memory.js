@@ -117,15 +117,27 @@ export function runFallbackDailyReflection(state) {
     if (peerInts.length > 0) {
       const latest = peerInts[0];
       const otherId = latest.a === id ? latest.b : latest.a;
-      const otherName = state.npcs[otherId]?.shortName || otherId;
-      parts.push(`另与${otherName}发生「${latest.label}」（${latest.relNote || '记入近况'}）`);
+      const otherName = otherId === 'justin' ? '墨龙' : (state.npcs[otherId]?.shortName || otherId);
+      const pk = [id, otherId].sort().join(':');
+      const rel = state.npcRelations?.[pk];
+      let judge = `觉得 ${otherName} 态度还不明朗，可以继续试探`;
+      if (rel) {
+        if ((rel.hostility ?? 0) >= 50 || rel.conflictStage === '敌对' || rel.conflictStage === '决裂') {
+          judge = `觉得 ${otherName} 棘手且难以信任，需要保持防备`;
+        } else if ((rel.awe ?? 0) >= 55 || rel.aweStage === '敬畏' || rel.aweStage === '臣服') {
+          judge = `认定在 ${otherName} 面前必须守好规程与分寸`;
+        } else if ((rel.trust ?? 0) >= 62 || rel.bondStage === '亲近' || rel.bondStage === '羁绊') {
+          judge = `觉得 ${otherName} 可靠，遇到麻烦可以优先找他`;
+        }
+      }
+      parts.push(`另与${otherName}发生「${latest.seekMotive || latest.label}」（${latest.relNote || '记入近况'}）；判断：${judge}`);
     }
     const mem = addMemory(state, id, {
       day,
       time: '23:55',
       text: `第 ${day} 天总结：${parts.join('；')}。`,
-      importance: todayChats.length > 0 ? 8 : 7,
-      tags: ['每日反思', peerInts.length > 0 ? 'NPC互动' : '总结'],
+      importance: peerInts.length > 0 ? 8 : (todayChats.length > 0 ? 8 : 7),
+      tags: ['每日反思', ...(peerInts.length > 0 ? ['关系判断', 'NPC互动'] : ['总结'])],
       personaContext: personaCtx
     });
     if (mem) created.push({ npcId: id, mem });

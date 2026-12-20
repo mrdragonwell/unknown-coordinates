@@ -4,7 +4,7 @@ import { getRelationshipStage } from '../sim/relationships.js';
 import { getTensionTier, getReserveTier, getTrainingTier } from '../sim/settlement.js';
 import { ensureEconomyState, formatMl, getUpgradeCost, getEconomyConfig } from '../sim/economy.js';
 import { ensureDungeonState, getAvailableDungeonActions, getSessionStateMeta, getAbsoluteMinutes } from '../sim/dungeon.js';
-import { ensureAutonomyState, describeRelationTone, pairKey } from '../sim/npc_autonomy.js';
+import { ensureAutonomyState, describeRelationTone, getUnlockedInteractions, pairKey } from '../sim/npc_autonomy.js';
 import { exportSavePayload, validateImportedSave } from '../sim/state.js';
 import {
   getApiKey,
@@ -696,15 +696,31 @@ export function renderDossierModal(container, state, data, portraits, { onJumpTo
         <p class="parch-sub"><strong>偏好：</strong>${esc((ch.likes || []).join('、'))} ｜ <strong>踩雷：</strong>${esc((ch.triggers || []).join('、'))}</p>
       </div>
 
-      <div class="parch-box">
-        <div class="parch-title"><span>🤝 同伴关系（信任 / 亲近 / 敬畏 / 敌意）</span></div>
+      <div class="parch-box" id="dossier-rel-section">
+        <div class="parch-title"><span>🤝 同伴关系与阶段（亲近 / 负面 / 敬畏）</span></div>
         <div class="btn-stack">
-          ${data.characters.filter((o) => o.id !== ch.id && o.id !== 'justin').map((o) => {
+          ${data.characters.filter((o) => o.id !== ch.id && (ch.id === 'joe' || o.id !== 'justin')).map((o) => {
             ensureAutonomyState(state);
             const r = state.npcRelations?.[pairKey(ch.id, o.id)];
             if (!r) return '';
-            const tone = describeRelationTone(r);
-            return `<div class="ledger-row"><span><strong>${esc(o.id === 'leon' ? 'Leon' : o.name.split(' ')[0])}</strong> · ${esc(tone)}</span><span class="parch-sub">${r.trust}/${r.closeness}/${r.awe}/${r.hostility}</span></div>`;
+            const peerName = o.id === 'justin' ? '墨龙' : (o.id === 'leon' ? 'Leon' : o.name.split(' ')[0]);
+            const unlocks = getUnlockedInteractions(r);
+            const latestEv = r.keyEvents?.[0];
+            return `
+              <div class="rel-stage-card">
+                <div class="rel-stage-head">
+                  <strong>${esc(peerName)}</strong>
+                  <div class="rel-pill-row">
+                    <span class="rel-pill bond">亲:${esc(r.bondStage || '陌生')}</span>
+                    ${r.conflictStage && r.conflictStage !== '无' ? `<span class="rel-pill conflict">负:${esc(r.conflictStage)}</span>` : ''}
+                    ${r.aweStage && r.aweStage !== '无感' ? `<span class="rel-pill awe">畏:${esc(r.aweStage)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="parch-sub" style="margin:0;">信 ${r.trust} · 亲 ${r.closeness} · 畏 ${r.awe} · 敌 ${r.hostility} · 互动 ${r.count || 0} 次</div>
+                ${unlocks.length > 0 ? `<div class="rel-unlock-row">${unlocks.map((u) => `<span class="rel-unlock-chip">🔓 ${esc(u.label)}</span>`).join('')}</div>` : '<div class="parch-sub" style="margin:0;font-size:10px;">暂未解锁特殊互动</div>'}
+                ${latestEv ? `<div class="rel-key-ev">[Day ${latestEv.day} ${esc(latestEv.time)}] ${esc(latestEv.summary)}</div>` : ''}
+              </div>
+            `;
           }).join('') || '<p class="parch-sub">暂无同伴记录。</p>'}
         </div>
       </div>
@@ -868,16 +884,29 @@ export function renderSettingsModal(container, state, {
         ${importErr ? `<div id="save-import-error" class="status-banner err">${esc(importErr)}</div>` : ''}
       </div>
 
-      <div class="parch-box">
-        <div class="parch-title"><span>🤖 NPC 自主互动与 API 成本控制</span></div>
-        <p class="parch-sub">参考 Generative Agents 闭环（感知→对话→记忆→关系→计划调整→每日反思）。无 Key、达上限或失败时自动用本地分层模板兜底，绝不卡死。</p>
+      <div class="parch-box" id="settings-autonomy-section">
+        <div class="parch-title"><span>🤖 NPC 自主互动与主动寻人控制</span></div>
+        <p class="parch-sub">混合版 Generative Agents：四维关系 + 阶段/关键事件 + 记忆反思 + 主动寻人（遵守囚犯隔离、冷却与每日 API 上限；无 Key 自动模板兜底）。</p>
         <div class="field-group">
-          <label for="sel-auto-freq">自主互动频率</label>
+          <label for="sel-auto-freq">同区偶遇互动频率</label>
           <select id="sel-auto-freq" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
-            <option value="off" ${auto.frequency === 'off' ? 'selected' : ''}>关闭（暂停 NPC 自主碰面）</option>
+            <option value="off" ${auto.frequency === 'off' ? 'selected' : ''}>关闭（暂停 NPC 同区偶遇）</option>
             <option value="low" ${auto.frequency === 'low' ? 'selected' : ''}>低（约每 120 游戏分钟 1 次）</option>
             <option value="medium" ${auto.frequency === 'medium' ? 'selected' : ''}>中（约每 75 游戏分钟 1 次，推荐）</option>
             <option value="high" ${auto.frequency === 'high' ? 'selected' : ''}>高（约每 40 游戏分钟 1 次）</option>
+          </select>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:4px 0 6px;cursor:pointer;">
+          <input id="chk-seek-enabled" type="checkbox" ${auto.seekEnabled ? 'checked' : ''}>
+          <span><strong>启用 NPC 主动寻人</strong>（按动机寻路接近目标发起交谈）</span>
+        </label>
+        <div class="field-group">
+          <label for="sel-seek-freq">主动寻人频率</label>
+          <select id="sel-seek-freq" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
+            <option value="off" ${auto.seekFrequency === 'off' ? 'selected' : ''}>关闭</option>
+            <option value="low" ${auto.seekFrequency === 'low' ? 'selected' : ''}>低（约每 130 游戏分钟 1 次）</option>
+            <option value="medium" ${auto.seekFrequency === 'medium' ? 'selected' : ''}>中（约每 80 游戏分钟 1 次，推荐）</option>
+            <option value="high" ${auto.seekFrequency === 'high' ? 'selected' : ''}>高（约每 45 游戏分钟 1 次）</option>
           </select>
         </div>
         <div class="field-group">
@@ -890,10 +919,11 @@ export function renderSettingsModal(container, state, {
         </label>
         <div class="kpi-grid" style="margin-bottom:8px;">
           <div class="kpi-cell">累计互动 / 本地兜底<strong>${auto.totalInteractions} / ${auto.fallbackCount} 次</strong></div>
-          <div class="kpi-cell">最近记录<strong>${esc(auto.lastInteractionSummary || '暂无')}</strong></div>
+          <div class="kpi-cell">主动寻人（进行/累计）<strong>${Object.keys(auto.activeSeeks || {}).length} / ${auto.totalSeeks || 0} 次</strong></div>
+          <div class="kpi-cell" style="grid-column:1 / -1;">最近记录<strong>${esc(auto.lastInteractionSummary || '暂无')}</strong></div>
         </div>
         <div class="btn-row">
-          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动设置</button>
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动与寻人设置</button>
         </div>
       </div>
 
@@ -1058,13 +1088,17 @@ export function renderSettingsModal(container, state, {
     // Bind Autonomy
     container.querySelector('#btn-save-autonomy')?.addEventListener('click', () => {
       const frequency = container.querySelector('#sel-auto-freq').value;
+      const seekEnabled = container.querySelector('#chk-seek-enabled').checked;
+      const seekFrequency = container.querySelector('#sel-seek-freq').value;
       const rawLimit = Number(container.querySelector('#inp-auto-limit').value);
       const dailyApiLimit = Number.isFinite(rawLimit) ? Math.max(0, Math.min(60, Math.round(rawLimit))) : 12;
       const offscreenSummaryOnly = container.querySelector('#chk-auto-offscreen').checked;
       auto.frequency = frequency;
+      auto.seekEnabled = seekEnabled;
+      auto.seekFrequency = seekFrequency;
       auto.dailyApiLimit = dailyApiLimit;
       auto.offscreenSummaryOnly = offscreenSummaryOnly;
-      onSaveAutonomy?.({ frequency, dailyApiLimit, offscreenSummaryOnly });
+      onSaveAutonomy?.({ frequency, seekEnabled, seekFrequency, dailyApiLimit, offscreenSummaryOnly });
     });
 
     container.querySelector('#btn-end-day')?.addEventListener('click', () => onEndDayNow?.());
