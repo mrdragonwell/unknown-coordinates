@@ -42,6 +42,7 @@ import {
   getStorageStatus
 } from './storage/db.js';
 import { getApiKey, completeDeepSeek, getModel } from './llm/deepseek.js';
+import { setUsageListener, markBudgetWarned, shouldAutoFallbackForBudget, formatCurrency } from './llm/usage.js';
 import { buildNpcInteractionMessages, buildDailyReflectionMessages, buildAwaySummaryMessages } from './llm/prompts.js';
 import { renderHud, showToast } from './ui/hud.js';
 import { renderZoneMapModal } from './ui/mapview.js';
@@ -123,6 +124,17 @@ class UnknownCoordinatesApp {
 
     // Expose safe debug/testing hook on window (contains NO API key)
     window.__UC_APP__ = this;
+
+    // Daily API cost budget alert (fires once per day per browser)
+    setUsageListener((_rec, budget) => {
+      if (budget?.shouldToastOnce) {
+        markBudgetWarned(budget.todayKey);
+        showToast(
+          `⚠ 今日 API 估算费用已达 ${formatCurrency(budget.todayCost, budget.currency)}，超过预算 ${formatCurrency(budget.budget, budget.currency)}`,
+          5200
+        );
+      }
+    });
 
     // Check away catch-up narration if returning after page close
     if (saved && saved.lastClosedAt && Date.now() - saved.lastClosedAt >= AWAY_SUMMARY_MIN_MS) {
@@ -773,7 +785,7 @@ class UnknownCoordinatesApp {
     let summary = '';
     let usedApi = false;
 
-    if (!document.hidden && canCallAutonomyApi(this.state, pair.playerPresent, Boolean(getApiKey()))) {
+    if (!document.hidden && !shouldAutoFallbackForBudget() && canCallAutonomyApi(this.state, pair.playerPresent, Boolean(getApiKey()))) {
       auto.apiCallsToday += 1;
       const relTone = describeRelationTone(getNpcRelation(this.state, pair.a, pair.b));
       const memsA = retrieveMemories(this.state, pair.a, `${pair.label} ${npcB.shortName}`, {
@@ -805,7 +817,8 @@ class UnknownCoordinatesApp {
         crossLineMerged: Boolean(this.state.flags?.crossLineTriggered)
       });
 
-      const res = await completeDeepSeek({ messages: msgs, model: getModel(), maxTokens: 110, temperature: 0.8 })
+      const callPurpose = pair.seekMotive ? 'proactive_seek' : 'npc_interaction';
+      const res = await completeDeepSeek({ messages: msgs, purpose: callPurpose, model: getModel(), maxTokens: 110, temperature: 0.8 })
         .catch(() => ({ ok: false }));
       if (res.ok && res.content) {
         const lines = res.content.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -839,7 +852,7 @@ class UnknownCoordinatesApp {
     }
 
     try {
-      const res = await completeDeepSeek({ messages: msgs, model: getModel(), maxTokens: 420, temperature: 0.45 });
+      const res = await completeDeepSeek({ messages: msgs, purpose: 'daily_reflection', model: getModel(), maxTokens: 420, temperature: 0.45 });
       if (res.ok && res.content) {
         const cleaned = res.content.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
         const items = JSON.parse(cleaned);
@@ -869,7 +882,7 @@ class UnknownCoordinatesApp {
     let summaryText = '';
     if (getApiKey()) {
       const msgs = buildAwaySummaryMessages(this.state, elapsedMinutes);
-      const res = await completeDeepSeek({ messages: msgs, model: getModel(), maxTokens: 220, temperature: 0.7 }).catch(() => ({ ok: false }));
+      const res = await completeDeepSeek({ messages: msgs, purpose: 'away_summary', model: getModel(), maxTokens: 220, temperature: 0.7 }).catch(() => ({ ok: false }));
       if (res.ok && res.content) summaryText = res.content;
     }
     if (!summaryText) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'unknown-coordinates-v15';
+const CACHE_NAME = 'unknown-coordinates-v16';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,7 @@ const STATIC_ASSETS = [
   './js/sim/simulation.js',
   './js/sim/settlement.js',
   './js/llm/deepseek.js',
+  './js/llm/usage.js',
   './js/llm/prompts.js',
   './js/storage/db.js',
   './js/ui/dialogue.js',

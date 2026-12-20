@@ -1474,5 +1474,136 @@ body.dialogue-open #toast-container {
   line-height: 1.35;
 }
 
+.usage-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+  height: 92px;
+  padding: 8px 6px 4px;
+  background: var(--parchment);
+  border: 1.5px solid var(--parchment-dark);
+  border-radius: 5px;
+}
+
+.usage-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  height: 100%;
+  min-width: 0;
+}
+
+.usage-bar-val {
+  font-size: 9px;
+  font-family: ui-monospace, Menlo, monospace;
+  color: var(--ink-muted);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.usage-bar-track {
+  width: 100%;
+  max-width: 24px;
+  height: 52px;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(90, 66, 40, 0.1);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.usage-bar-fill {
+  width: 100%;
+  background: linear-gradient(180deg, #5c8cc2 0%, #3d638f 100%);
+  border-radius: 3px 3px 0 0;
+  min-height: 0;
+  transition: height 0.2s ease;
+}
+
+.usage-bar-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.price-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.price-grid label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin-bottom: 2px;
+}
+
+.price-grid input,
+.price-grid select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 6px;
+  border: 1.5px solid #2b180d;
+  border-radius: 4px;
+  background: #fffdf6;
+  font-size: 12px;
+  font-family: ui-monospace, Menlo, monospace;
+}
+
+.usage-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.usage-log-item {
+  background: var(--parchment);
+  border: 1px solid var(--parchment-dark);
+  border-left: 3px solid var(--wood-mid);
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.usage-log-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.usage-est-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #f7e6c4;
+  border: 1px solid #b57b28;
+  color: #6b430e;
+}
+
+.usage-exact-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #dcebdd;
+  border: 1px solid #4b8a5b;
+  color: #214e2e;
+}
+
+
 
 

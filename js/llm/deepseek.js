@@ -1,5 +1,7 @@
 // Browser-direct DeepSeek SSE streaming client with localStorage-only API key & 3-tier refusal auto-downgrade
 
+import { recordApiUsage } from './usage.js';
+
 export const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions';
 export const DEFAULT_MODEL = 'deepseek-flash';
 export const CUSTOM_PROMPT_MAX_LEN = 1200;
@@ -130,6 +132,22 @@ export async function testDeepSeekConnection({
       else if (res.status === 429) reason = '请求受限（HTTP 429）：触发频率限制，请稍后重试。';
       return { ok: false, status: res.status, latencyMs, error: reason };
     }
+    let rawUsage = null;
+    let outText = '';
+    try {
+      const json = await res.json();
+      rawUsage = json?.usage || null;
+      outText = json?.choices?.[0]?.message?.content || '';
+    } catch {
+      // ignore non-json test response body
+    }
+    recordApiUsage({
+      purpose: 'connection_test',
+      model: safeModel,
+      rawUsage,
+      messages: [{ role: 'user', content: 'ping' }],
+      outputText: outText
+    });
     return {
       ok: true,
       status: res.status,
@@ -197,7 +215,8 @@ export async function streamDeepSeekOnce({
       messages,
       temperature,
       max_tokens: maxTokens,
-      stream: true
+      stream: true,
+      stream_options: { include_usage: true }
     }),
     signal
   });
@@ -205,9 +224,9 @@ export async function streamDeepSeekOnce({
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     if (isRefusalHttpError(response.status, errText)) {
-      return { ok: false, refused: true, status: response.status, error: errText };
+      return { ok: false, refused: true, status: response.status, error: errText, usage: null };
     }
-    return { ok: false, refused: false, status: response.status, error: errText || `HTTP ${response.status}` };
+    return { ok: false, refused: false, status: response.status, error: errText || `HTTP ${response.status}`, usage: null };
   }
 
   // Handle non-stream JSON fallback gracefully if a proxy/mock returns plain JSON
@@ -217,11 +236,12 @@ export async function streamDeepSeekOnce({
     const choice = data.choices?.[0];
     const content = choice?.message?.content || '';
     const finishReason = choice?.finish_reason || '';
+    const usage = data.usage || null;
     if (finishReason === 'content_filter' || isRefusalText(content)) {
-      return { ok: false, refused: true, content, finishReason };
+      return { ok: false, refused: true, content, finishReason, usage };
     }
     if (onToken && content) onToken(content, content);
-    return { ok: true, refused: false, content, finishReason };
+    return { ok: true, refused: false, content, finishReason, usage };
   }
 
   const reader = response.body.getReader();
@@ -229,6 +249,7 @@ export async function streamDeepSeekOnce({
   let buffer = '';
   let fullText = '';
   let finishReason = '';
+  let capturedUsage = null;
   let bufferedForGuard = '';
   let guardReleased = false;
 
@@ -255,6 +276,7 @@ export async function streamDeepSeekOnce({
 
       try {
         const parsed = JSON.parse(payload);
+        if (parsed.usage) capturedUsage = parsed.usage;
         const choice = parsed.choices?.[0];
         if (choice?.finish_reason) finishReason = choice.finish_reason;
         const delta = choice?.delta?.content || '';
@@ -264,7 +286,7 @@ export async function streamDeepSeekOnce({
             bufferedForGuard += delta;
             if (isRefusalText(fullText)) {
               try { await reader.cancel(); } catch { /* ignore */ }
-              return { ok: false, refused: true, content: fullText, finishReason: 'refusal_text' };
+              return { ok: false, refused: true, content: fullText, finishReason: 'refusal_text', usage: capturedUsage };
             }
             if (bufferedForGuard.length >= 24) {
               flushGuard();
@@ -280,11 +302,11 @@ export async function streamDeepSeekOnce({
   }
 
   if (finishReason === 'content_filter' || isRefusalText(fullText) || !fullText.trim()) {
-    return { ok: false, refused: true, content: fullText, finishReason: finishReason || 'empty' };
+    return { ok: false, refused: true, content: fullText, finishReason: finishReason || 'empty', usage: capturedUsage };
   }
 
   flushGuard();
-  return { ok: true, refused: false, content: fullText.trim(), finishReason };
+  return { ok: true, refused: false, content: fullText.trim(), finishReason, usage: capturedUsage };
 }
 
 /**
@@ -294,6 +316,7 @@ export async function streamChatWithAutoDowngrade({
   buildMessagesForTier,
   npcName,
   zoneName,
+  purpose = 'dialogue',
   apiKey = getApiKey(),
   model = getModel(),
   endpoint = DEEPSEEK_ENDPOINT,
@@ -338,6 +361,16 @@ export async function streamChatWithAutoDowngrade({
       lastError = err?.message || String(err);
       // Network failure shouldn't spin needlessly, break out cleanly
       break;
+    }
+
+    if (result.status !== 401 && result.status !== 402) {
+      recordApiUsage({
+        purpose,
+        model,
+        rawUsage: result.usage || null,
+        messages,
+        outputText: result.content || ''
+      });
     }
 
     if (result.ok) {
@@ -385,10 +418,11 @@ export async function streamChatWithAutoDowngrade({
 }
 
 /**
- * Simple non-streaming utility call (used for daily batch reflection & away catch-up summary)
+ * Simple non-streaming utility call (used for ambient chats, proactive seeking, daily reflection & away catch-up summary)
  */
 export async function completeDeepSeek({
   messages,
+  purpose = 'npc_interaction',
   apiKey = getApiKey(),
   model = getModel(),
   maxTokens = 360,
@@ -416,5 +450,12 @@ export async function completeDeepSeek({
   }
   const json = await res.json();
   const content = json.choices?.[0]?.message?.content?.trim() || '';
-  return { ok: Boolean(content), content };
+  recordApiUsage({
+    purpose,
+    model,
+    rawUsage: json.usage || null,
+    messages,
+    outputText: content
+  });
+  return { ok: Boolean(content), content, usage: json.usage || null };
 }

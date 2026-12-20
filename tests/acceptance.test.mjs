@@ -75,6 +75,23 @@ import {
   clearGameState,
   getStorageStatus
 } from '../js/storage/db.js';
+import {
+  DEFAULT_PRICING,
+  getPricing,
+  savePricing,
+  resetPricing,
+  saveBudgetConfig,
+  recordApiUsage,
+  loadUsageRecords,
+  clearUsageRecords,
+  computeRecordCost,
+  summarizeUsage,
+  checkDailyBudget,
+  markBudgetWarned,
+  shouldAutoFallbackForBudget,
+  exportUsageCsv,
+  exportUsageJson
+} from '../js/llm/usage.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -1241,6 +1258,134 @@ test('Proactive Seeking & Relationship Stages: 3-line stages, hysteresis, key ev
   runFallbackDailyReflection(state);
   assert.ok(state.npcs.ethan.memories.some((m) => m.tags.includes('关系判断') && m.text.includes('可靠')));
 });
+
+test('Token Usage & Cost Analytics: exact/estimated tracking, cache pricing, repricing, grouping, 7-day buckets, budget alert/fallback, CSV/JSON export & clear isolation', async () => {
+  const prevLS = globalThis.localStorage;
+  const mockLS = makeMockLocalStorage();
+  globalThis.localStorage = mockLS;
+  try {
+    setApiKey('sk-super-secret-usage-test');
+    setCustomPrompt('简短克制');
+    assert.equal(DEFAULT_PRICING.currency, 'USD');
+    assert.equal(DEFAULT_PRICING.priceDate, '2026-12-20');
+
+    const now = Date.now();
+    // 1) Exact API usage with cache hit & miss
+    const rExact = recordApiUsage({
+      purpose: 'dialogue',
+      model: 'deepseek-flash',
+      timestamp: now,
+      rawUsage: {
+        prompt_tokens: 1000,
+        completion_tokens: 200,
+        total_tokens: 1200,
+        prompt_cache_hit_tokens: 800,
+        prompt_cache_miss_tokens: 200
+      }
+    });
+    assert.equal(rExact.estimated, false);
+    assert.equal(rExact.cacheHitTokens, 800);
+    assert.equal(rExact.cacheMissTokens, 200);
+    const expectedCost = (800 * 0.003 + 200 * 0.15 + 200 * 0.6) / 1_000_000;
+    assert.ok(Math.abs(computeRecordCost(rExact, getPricing()) - expectedCost) < 1e-10);
+
+    // 2) Missing API usage falls back to char estimation and flags estimated=true
+    const rEst = recordApiUsage({
+      purpose: 'proactive_seek',
+      model: 'deepseek-v4-pro',
+      timestamp: now - 86400000, // yesterday
+      rawUsage: null,
+      messages: [{ role: 'system', content: '收容区巡查对话规则测试' }],
+      outputText: '收到，保持警戒。'
+    });
+    assert.equal(rEst.estimated, true);
+    assert.ok(rEst.promptTokens > 0);
+    assert.ok(rEst.totalTokens === rEst.promptTokens + rEst.completionTokens);
+
+    // Add 20 more records so recent slice caps at 20
+    for (let i = 0; i < 20; i++) {
+      recordApiUsage({
+        purpose: i % 2 === 0 ? 'npc_interaction' : 'daily_reflection',
+        model: 'deepseek-flash',
+        timestamp: now - 2 * 86400000,
+        rawUsage: { prompt_tokens: 500, completion_tokens: 100, total_tokens: 600 }
+      });
+    }
+
+    // 3) Summary: today vs total, byPurpose, byModel, 7-day rolling, recent 20
+    const s1 = summarizeUsage(null, getPricing(), now);
+    assert.equal(s1.today.calls, 1);
+    assert.equal(s1.total.calls, 22);
+    assert.equal(s1.last7Days.length, 7);
+    assert.equal(s1.recent.length, 20);
+    assert.ok(s1.byPurpose.some((g) => g.key === 'dialogue'));
+    assert.ok(s1.byPurpose.some((g) => g.key === 'proactive_seek'));
+    assert.ok(s1.byPurpose.some((g) => g.key === 'npc_interaction'));
+    assert.ok(s1.byPurpose.some((g) => g.key === 'daily_reflection'));
+    assert.equal(s1.byModel.length, 2);
+
+    // 4) Dynamic historical cost recalculation when pricing changes
+    const oldTotalCost = s1.total.cost;
+    savePricing({ currency: 'CNY', cacheHitInput: 0.1, cacheMissInput: 2.0, output: 8.0 });
+    const s2 = summarizeUsage(null, getPricing(), now);
+    assert.equal(s2.currency, 'CNY');
+    assert.ok(s2.total.cost > oldTotalCost * 5);
+
+    // 5) Daily budget alert once-per-day & auto-fallback toggle
+    saveBudgetConfig({ dailyBudget: 0.0001, autoFallbackOnBudget: true, warnedDate: '' });
+    const b1 = checkDailyBudget({ nowTs: now });
+    assert.equal(b1.exceeded, true);
+    assert.equal(b1.shouldToastOnce, true);
+    assert.equal(shouldAutoFallbackForBudget(), true);
+    markBudgetWarned(b1.todayKey);
+    const b2 = checkDailyBudget({ nowTs: now });
+    assert.equal(b2.shouldToastOnce, false);
+    saveBudgetConfig({ autoFallbackOnBudget: false });
+    assert.equal(shouldAutoFallbackForBudget(), false);
+
+    // 6) CSV & JSON export strictly exclude API key
+    const csv = exportUsageCsv();
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.ok(csv.includes('估算'));
+    assert.ok(csv.includes('接口返回'));
+    assert.equal(csv.includes('sk-super-secret-usage-test'), false);
+    const jsonStr = exportUsageJson();
+    assert.equal(jsonStr.includes('sk-super-secret-usage-test'), false);
+    assert.ok(JSON.parse(jsonStr).records.length === 22);
+
+    // 7) SSE usage chunk capture inside streamChatWithAutoDowngrade
+    await streamChatWithAutoDowngrade({
+      buildMessagesForTier: () => [{ role: 'user', content: 'hi' }],
+      npcName: 'Jason',
+      zoneName: '收容区',
+      purpose: 'dialogue',
+      apiKey: 'sk-super-secret-usage-test',
+      model: 'deepseek-flash',
+      fetchImpl: async () => makeSseResponse([
+        'data: {"choices":[{"delta":{"content":"Jason 看了一眼门禁，低声说了句还行。"},"finish_reason":"stop"}]}\n\n',
+        'data: {"choices":[],"usage":{"prompt_tokens":321,"completion_tokens":45,"total_tokens":366,"prompt_cache_hit_tokens":200,"prompt_cache_miss_tokens":121}}\n\n',
+        'data: [DONE]\n\n'
+      ])
+    });
+    const latest = loadUsageRecords()[0];
+    assert.equal(latest.estimated, false);
+    assert.equal(latest.promptTokens, 321);
+    assert.equal(latest.completionTokens, 45);
+    assert.equal(latest.cacheHitTokens, 200);
+
+    // 8) Clearing stats keeps API Key, custom Prompt & pricing intact
+    clearUsageRecords();
+    assert.equal(loadUsageRecords().length, 0);
+    assert.equal(getApiKey(), 'sk-super-secret-usage-test');
+    assert.equal(getCustomPrompt(), '简短克制');
+    assert.equal(getPricing().currency, 'CNY');
+    resetPricing();
+    assert.equal(getPricing().currency, 'USD');
+  } finally {
+    globalThis.localStorage = prevLS;
+  }
+});
+
 
 
 

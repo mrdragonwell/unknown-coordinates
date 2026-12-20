@@ -20,6 +20,21 @@ import {
   clearCustomPrompt,
   testDeepSeekConnection
 } from '../llm/deepseek.js';
+import {
+  DEFAULT_PRICING,
+  getPricing,
+  savePricing,
+  resetPricing,
+  getBudgetConfig,
+  saveBudgetConfig,
+  summarizeUsage,
+  checkDailyBudget,
+  clearUsageRecords,
+  exportUsageCsv,
+  exportUsageJson,
+  formatCurrency,
+  formatShortTime
+} from '../llm/usage.js';
 
 function esc(s) {
   return String(s || '')
@@ -816,10 +831,60 @@ export function renderSettingsModal(container, state, {
     const masked = maskApiKey(currentKey);
     const currentModel = getModel();
     const currentPrompt = getCustomPrompt();
-    const modelOptions = ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'];
+    const modelOptions = ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'];
     if (currentModel && !modelOptions.includes(currentModel)) {
       modelOptions.unshift(currentModel);
     }
+
+    const pricing = getPricing();
+    const budgetCfg = getBudgetConfig();
+    const usage = summarizeUsage(null, pricing);
+    const budgetState = checkDailyBudget({ pricing, budgetConfig: budgetCfg });
+    const maxDayTokens = Math.max(1, ...usage.last7Days.map((d) => d.totalTokens));
+
+    const budgetBannerHtml = budgetState.exceeded
+      ? `<div class="status-banner err">🚨 今日估算费用 ${esc(formatCurrency(budgetState.todayCost, pricing.currency))} 已超预算 ${esc(formatCurrency(budgetState.budget, pricing.currency))}${budgetCfg.autoFallbackOnBudget ? '（自主互动/寻人已自动切换本地模板）' : ''}</div>`
+      : (budgetCfg.dailyBudget > 0 ? `<div class="parch-sub" style="margin:0;">每日预算上限：<strong>${esc(formatCurrency(budgetCfg.dailyBudget, pricing.currency))}</strong>（当前 ${esc(formatCurrency(budgetState.todayCost, pricing.currency))}）</div>` : '');
+
+    const chartHtml = usage.last7Days.map((d) => {
+      const pct = d.totalTokens > 0 ? Math.max(8, Math.round((d.totalTokens / maxDayTokens) * 100)) : 0;
+      const shortTok = d.totalTokens >= 1000 ? `${(d.totalTokens / 1000).toFixed(1)}k` : String(d.totalTokens);
+      return `
+        <div class="usage-bar-col" title="${esc(d.dateKey)}: ${d.calls} 次 / ${d.totalTokens} tokens / ${formatCurrency(d.cost, pricing.currency)}">
+          <span class="usage-bar-val">${esc(d.totalTokens > 0 ? shortTok : '0')}</span>
+          <div class="usage-bar-track"><div class="usage-bar-fill" style="height:${pct}%"></div></div>
+          <span class="usage-bar-label">${esc(d.label)}</span>
+        </div>
+      `;
+    }).join('');
+
+    const purposeRowsHtml = usage.byPurpose.length > 0
+      ? usage.byPurpose.map((g) => `<div class="ledger-row"><span><strong>${esc(g.label)}</strong> · ${g.calls}次 / ${g.totalTokens.toLocaleString()} tok</span><span class="led-neg">${esc(formatCurrency(g.cost, pricing.currency))}</span></div>`).join('')
+      : '<p class="parch-sub" style="margin:0;">暂无调用记录。</p>';
+
+    const modelRowsHtml = usage.byModel.length > 0
+      ? usage.byModel.map((g) => `<div class="ledger-row"><span><strong>${esc(g.label)}</strong> · ${g.calls}次 / ${g.totalTokens.toLocaleString()} tok</span><span class="led-neg">${esc(formatCurrency(g.cost, pricing.currency))}</span></div>`).join('')
+      : '<p class="parch-sub" style="margin:0;">暂无模型记录。</p>';
+
+    const recentLogsHtml = usage.recent.length > 0
+      ? usage.recent.map((r) => {
+          const cacheStr = typeof r.cacheHitTokens === 'number' || typeof r.cacheMissTokens === 'number'
+            ? ` · 缓中:${r.cacheHitTokens ?? 0}/未中:${r.cacheMissTokens ?? 0}`
+            : '';
+          const tag = r.estimated
+            ? '<span class="usage-est-pill">估算</span>'
+            : '<span class="usage-exact-pill">接口</span>';
+          return `
+            <div class="usage-log-item">
+              <div class="usage-log-top">
+                <span><strong>${esc(r.purposeLabel)}</strong> · ${esc(r.model)} ${tag}</span>
+                <span style="font-family:ui-monospace,Menlo,monospace;font-weight:800;color:#9e2d28;">${esc(formatCurrency(r.cost, pricing.currency))}</span>
+              </div>
+              <div class="parch-sub" style="margin:0;font-size:10px;">${esc(formatShortTime(r.timestamp))} · 入 ${r.promptTokens} / 出 ${r.completionTokens} / 总 ${r.totalTokens}${esc(cacheStr)}</div>
+            </div>
+          `;
+        }).join('')
+      : '<p class="parch-sub" style="margin:0;">尚无 API 调用明细。</p>';
 
     const fallbackHtml = currentStorage?.usingFallback
       ? `<div class="status-banner warn">⚠ ${esc(currentStorage.notice || 'IndexedDB 不可用，已回落到 localStorage 存储。')}</div>`
@@ -925,6 +990,76 @@ export function renderSettingsModal(container, state, {
         <div class="btn-row">
           <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动与寻人设置</button>
         </div>
+      </div>
+
+      <div class="parch-box" id="settings-usage-section">
+        <div class="parch-title">
+          <span>📊 Token 用量与费用统计</span>
+          <span class="save-slot-pill">${esc(pricing.currency)} · 估算</span>
+        </div>
+        <p class="parch-sub">仅存本机 localStorage（独立于存档，清档不清统计，不含 API Key）。未返回 usage 的请求用字符数粗估并标「估算」；改价后历史费用按新价重算。</p>
+        ${budgetBannerHtml}
+        <div class="kpi-grid">
+          <div class="kpi-cell">今日调用 / 估算费用<strong>${usage.today.calls} 次 / ${esc(formatCurrency(usage.today.cost, pricing.currency))}</strong></div>
+          <div class="kpi-cell">今日 Tokens (入/出/总)<strong>${usage.today.promptTokens}/${usage.today.completionTokens}/${usage.today.totalTokens}</strong></div>
+          <div class="kpi-cell">累计调用 / 估算费用<strong>${usage.total.calls} 次 / ${esc(formatCurrency(usage.total.cost, pricing.currency))}</strong></div>
+          <div class="kpi-cell">累计 Tokens (入/出/总)<strong>${usage.total.promptTokens}/${usage.total.completionTokens}/${usage.total.totalTokens}</strong></div>
+        </div>
+        ${(usage.total.cacheHitTokens > 0 || usage.total.cacheMissTokens > 0) ? `<div class="parch-sub" style="margin:0;">累计缓存：命中 <strong>${usage.total.cacheHitTokens.toLocaleString()}</strong> / 未命中 <strong>${usage.total.cacheMissTokens.toLocaleString()}</strong> tokens</div>` : ''}
+
+        <div class="parch-sub" style="margin:2px 0 0;"><strong>最近 7 天每日 Tokens</strong></div>
+        <div class="usage-chart">${chartHtml}</div>
+
+        <div class="parch-sub" style="margin:2px 0 0;"><strong>按用途分组</strong></div>
+        <div class="btn-stack">${purposeRowsHtml}</div>
+
+        <div class="parch-sub" style="margin:2px 0 0;"><strong>按模型分组</strong></div>
+        <div class="btn-stack">${modelRowsHtml}</div>
+
+        <div class="parch-sub" style="margin:2px 0 0;"><strong>单价表（每百万 tokens · 价格日期 ${esc(pricing.priceDate)}）</strong></div>
+        <div class="parch-sub" style="margin:0;font-size:10px;">${esc(pricing.priceNote)}</div>
+        <div class="price-grid">
+          <div>
+            <label for="sel-price-curr">币种</label>
+            <select id="sel-price-curr">
+              <option value="USD" ${pricing.currency === 'USD' ? 'selected' : ''}>USD ($)</option>
+              <option value="CNY" ${pricing.currency === 'CNY' ? 'selected' : ''}>CNY (¥)</option>
+            </select>
+          </div>
+          <div>
+            <label for="inp-price-hit">输入（缓存命中）/ 1M</label>
+            <input id="inp-price-hit" type="number" step="0.001" min="0" value="${pricing.cacheHitInput}">
+          </div>
+          <div>
+            <label for="inp-price-miss">输入（缓存未命中）/ 1M</label>
+            <input id="inp-price-miss" type="number" step="0.001" min="0" value="${pricing.cacheMissInput}">
+          </div>
+          <div>
+            <label for="inp-price-out">输出 / 1M</label>
+            <input id="inp-price-out" type="number" step="0.001" min="0" value="${pricing.output}">
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label for="inp-daily-budget">每日费用预算上限（0 关闭提醒）</label>
+            <input id="inp-daily-budget" type="number" step="0.01" min="0" value="${budgetCfg.dailyBudget}">
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin:2px 0;cursor:pointer;">
+          <input id="chk-budget-fallback" type="checkbox" ${budgetCfg.autoFallbackOnBudget ? 'checked' : ''}>
+          <span>超预算后，自主互动与主动寻人自动切换本地模板</span>
+        </label>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-pricing">保存单价与预算</button>
+          <button type="button" class="pixel-btn" id="btn-reset-pricing">恢复官方默认价</button>
+        </div>
+
+        <div class="btn-row" style="margin-top:2px;">
+          <button type="button" class="pixel-btn" id="btn-export-usage-csv">导出 CSV</button>
+          <button type="button" class="pixel-btn" id="btn-export-usage-json">导出 JSON</button>
+          <button type="button" class="pixel-btn pixel-btn-danger" id="btn-clear-usage">清空统计</button>
+        </div>
+
+        <div class="parch-sub" style="margin:2px 0 0;"><strong>最近 20 条调用明细</strong>（共 ${usage.total.calls} 条）</div>
+        <div class="usage-log-list">${recentLogsHtml}</div>
       </div>
 
       <div class="parch-box">
@@ -1099,6 +1234,52 @@ export function renderSettingsModal(container, state, {
       auto.dailyApiLimit = dailyApiLimit;
       auto.offscreenSummaryOnly = offscreenSummaryOnly;
       onSaveAutonomy?.({ frequency, seekEnabled, seekFrequency, dailyApiLimit, offscreenSummaryOnly });
+    });
+
+    container.querySelector('#btn-save-pricing')?.addEventListener('click', () => {
+      const nextPricing = {
+        currency: container.querySelector('#sel-price-curr').value,
+        cacheHitInput: container.querySelector('#inp-price-hit').value,
+        cacheMissInput: container.querySelector('#inp-price-miss').value,
+        output: container.querySelector('#inp-price-out').value,
+        priceDate: DEFAULT_PRICING.priceDate,
+        priceNote: DEFAULT_PRICING.priceNote
+      };
+      savePricing(nextPricing);
+      saveBudgetConfig({
+        dailyBudget: container.querySelector('#inp-daily-budget').value,
+        autoFallbackOnBudget: container.querySelector('#chk-budget-fallback').checked
+      });
+      draw();
+    });
+
+    container.querySelector('#btn-reset-pricing')?.addEventListener('click', () => {
+      resetPricing();
+      draw();
+    });
+
+    const downloadBlob = (content, filename, mime) => {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    container.querySelector('#btn-export-usage-csv')?.addEventListener('click', () => {
+      downloadBlob(exportUsageCsv(), `unknown-coordinates-usage-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8');
+    });
+
+    container.querySelector('#btn-export-usage-json')?.addEventListener('click', () => {
+      downloadBlob(exportUsageJson(), `unknown-coordinates-usage-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+    });
+
+    container.querySelector('#btn-clear-usage')?.addEventListener('click', () => {
+      if (!confirm('确定清空本机所有 Token 用量调用记录吗？（不会影响游戏存档、API Key、自定义 Prompt 或单价表）')) return;
+      clearUsageRecords();
+      draw();
     });
 
     container.querySelector('#btn-end-day')?.addEventListener('click', () => onEndDayNow?.());
