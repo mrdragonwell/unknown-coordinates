@@ -762,8 +762,6 @@ class UnknownCoordinatesApp {
     const activeZone = this.getActiveZone();
     const residentsInZone = Object.values(this.state.npcs).filter((n) => {
       if (n.zone !== activeZone.id) return false;
-      // Hide sedated Jason sprite from direct encounter in early Day 1 until awake (only in reports per brief)
-      if (n.id === 'jason' && n.sedated) return false;
       return true;
     });
 
