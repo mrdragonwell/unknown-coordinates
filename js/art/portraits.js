@@ -1,20 +1,25 @@
-// High-Resolution Smooth Painterly 128x128 Character Portraits with 4 Expressive Moods:
-// calm (平静) | happy (开心) | embarrassed (羞耻/窘迫) | angry (愤怒/戒备)
+// Unified Crisp 32x32 Pixel-Art Character Portraits (rendered on integer grid, upscaled x4 to 128x128 PNG)
+// Clean hard edges, distinct pixel grain, unmistakable silhouettes at 18px map chip & 72px dialogue box,
+// 4 clearly differentiated moods: calm (平静) | happy (开心) | embarrassed (羞耻) | angry (愤怒)
 
 import { CHARACTER_STYLES } from './sprites.js';
 
+const GRID = 32;
+const SCALE = 4; // 32 * 4 = 128x128 crisp integer-scaled PNG
+const OUT = '#15100d';
+
 const PORTRAIT_META = {
-  justin_molong: { bg: '#161c26', bg2: '#273142', rim: '#5b6d8a', eye: '#a6bad4', mouth: '#4e5a6b' },
-  justin_surface: { bg: '#28455c', bg2: '#426b8c', rim: '#88b8d9', eye: '#3d2517', mouth: '#a66d5a' },
-  justin_dojo: { bg: '#5c4226', bg2: '#8a663d', rim: '#dbb072', eye: '#3d2517', mouth: '#a66d5a' },
-  jason: { bg: '#4f2020', bg2: '#7a3434', rim: '#c75c56', eye: '#4c301e', mouth: '#ab6654' },
-  leon: { bg: '#1d222b', bg2: '#333c4a', rim: '#627187', eye: '#1c1a1a', mouth: '#915e4d', browScar: true },
-  marco: { bg: '#382230', bg2: '#5e3a52', rim: '#a87092', eye: '#59472b', mouth: '#b36e60' },
-  dennis: { bg: '#18374a', bg2: '#2b5e7a', rim: '#64d2f5', eye: '#262120', mouth: '#b87665', sparks: '#58deff' },
-  joe: { bg: '#22313b', bg2: '#3a5261', rim: '#7496aa', eye: '#211e1d', mouth: '#a36a5a' },
-  felix: { bg: '#2c4429', bg2: '#486e43', rim: '#87b57c', eye: '#3a613c', mouth: '#bd7962', freckles: true },
-  ethan: { bg: '#273d57', bg2: '#42648c', rim: '#82add9', eye: '#4f83b0', mouth: '#ba7c6a' },
-  nolan: { bg: '#472a21', bg2: '#704435', rim: '#cc8254', eye: '#4d3f2c', mouth: '#af7260', sparks: '#ff9642' }
+  justin_molong: { bg: '#151c27', bg2: '#27344a', rim: '#6f87ab', eye: '#bfd3eb', mouth: '#4e5d73', spark: '#9bb8db' },
+  justin_surface: { bg: '#213c54', bg2: '#396182', rim: '#88b9db', eye: '#422718', mouth: '#9e6450' },
+  justin_dojo: { bg: '#5a3f22', bg2: '#8a643b', rim: '#e0b775', eye: '#422718', mouth: '#9e6450' },
+  jason: { bg: '#521e1e', bg2: '#803230', rim: '#d96b64', eye: '#4c2e1c', mouth: '#a65e4c' },
+  leon: { bg: '#1c222c', bg2: '#323c4c', rim: '#70829c', eye: '#1a1818', mouth: '#8c5a49', browScar: true },
+  marco: { bg: '#382236', bg2: '#5e3b5c', rim: '#b882ad', eye: '#694e2c', mouth: '#ad6557' },
+  dennis: { bg: '#16384c', bg2: '#296080', rim: '#68dcff', eye: '#242020', mouth: '#b36f5e', sparks: '#62e5ff' },
+  joe: { bg: '#1f303c', bg2: '#375266', rim: '#82a7bf', eye: '#201d1c', mouth: '#9c6452' },
+  felix: { bg: '#294226', bg2: '#466e41', rim: '#92c484', eye: '#34613b', mouth: '#ba735c', freckles: true },
+  ethan: { bg: '#243c5c', bg2: '#3e6291', rim: '#8cb8e6', eye: '#4584bd', mouth: '#b57462' },
+  nolan: { bg: '#4a281d', bg2: '#754132', rim: '#db8c58', eye: '#544028', mouth: '#a86958', sparks: '#ff963d' }
 };
 
 export const MOOD_LABELS = {
@@ -24,278 +29,502 @@ export const MOOD_LABELS = {
   angry: '愤怒'
 };
 
-function rr(ctx, x, y, w, h, rad, fill, stroke = null, lw = 2) {
-  const r = Math.min(rad, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
-  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+function makePx(ctx) {
+  return (x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.floor(x) * SCALE, Math.floor(y) * SCALE, Math.floor(w) * SCALE, Math.floor(h) * SCALE);
+  };
+}
+
+function drawBackdrop(px, meta, mood) {
+  px(0, 0, GRID, GRID, meta.bg);
+  // Crisp stepped pixel studio vignette + subtle checkerboard dither corners
+  px(2, 2, 28, 28, meta.bg2);
+  px(4, 3, 24, 24, meta.bg2);
+  px(2, 2, 1, 1, meta.bg);
+  px(29, 2, 1, 1, meta.bg);
+  px(2, 29, 1, 1, meta.bg);
+  px(29, 29, 1, 1, meta.bg);
+  for (let y = 3; y < 29; y += 2) {
+    px(2, y, 1, 1, meta.bg);
+    px(29, y + 1, 1, 1, meta.bg);
+  }
+  // Upper-left pixel light band
+  px(4, 3, 10, 1, 'rgba(255,255,255,0.08)');
+  px(3, 4, 6, 1, 'rgba(255,255,255,0.06)');
+
+  // Mood-tinted backdrop accent
+  if (mood === 'angry') {
+    px(2, 2, 28, 2, 'rgba(218, 52, 48, 0.35)');
+    px(2, 2, 2, 26, 'rgba(218, 52, 48, 0.25)');
+    px(28, 2, 2, 26, 'rgba(218, 52, 48, 0.25)');
+  } else if (mood === 'embarrassed') {
+    px(2, 2, 28, 2, 'rgba(240, 112, 134, 0.26)');
+    px(2, 2, 2, 26, 'rgba(240, 112, 134, 0.16)');
+    px(28, 2, 2, 26, 'rgba(240, 112, 134, 0.16)');
+  } else if (mood === 'happy') {
+    px(4, 3, 24, 3, 'rgba(255, 226, 146, 0.16)');
+  }
+}
+
+function drawShoulders(px, key, style) {
+  const isBroad = style.broad >= 3;
+  const x0 = isBroad ? 2 : 4;
+  const w = isBroad ? 28 : 24;
+
+  // Outline shoulder block
+  px(x0, 24, w, 8, OUT);
+  px(x0 + 2, 23, w - 4, 9, OUT);
+
+  // Base torso fill + left/right shade bands
+  px(x0 + 1, 25, w - 2, 7, style.top);
+  px(x0 + 3, 24, w - 6, 8, style.top);
+  px(x0 + 1, 25, 2, 7, style.topShade);
+  px(x0 + w - 3, 25, 2, 7, style.topShade);
+  // Crisp shoulder highlight line for legibility in dark UI/maps
+  if (style.rim) {
+    px(x0 + 3, 24, 5, 1, style.rim);
+    px(x0 + w - 8, 24, 5, 1, style.rim);
+  }
+
+  // Neck
+  if (style.isMasked) {
+    px(12, 21, 8, 4, OUT);
+    px(13, 21, 6, 4, '#1b222e');
+    px(13, 21, 1, 4, '#39465c');
+  } else {
+    px(12, 21, 8, 5, OUT);
+    px(13, 21, 6, 5, style.skinShade);
+    px(14, 22, 4, 4, style.skin);
+  }
+
+  // Character-specific outfit collar details
+  if (key === 'justin_molong') {
+    // High stand-collar coat + dark placket + brass buttons
+    px(11, 23, 2, 3, style.topAccent);
+    px(19, 23, 2, 3, style.topAccent);
+    px(15, 25, 2, 7, '#11151d');
+    px(13, 27, 1, 1, '#b8cae0');
+    px(18, 27, 1, 1, '#b8cae0');
+  } else if (style.suit) {
+    // Justin tailored navy suit, white V-shirt, crimson silk tie, pocket square
+    px(12, 24, 8, 8, style.topAccent);
+    px(11, 24, 2, 5, style.lapel);
+    px(19, 24, 2, 5, style.lapel);
+    px(13, 28, 2, 4, style.lapel);
+    px(17, 28, 2, 4, style.lapel);
+    px(15, 25, 2, 7, style.tie);
+    px(15, 25, 2, 1, '#e6555a');
+    px(21, 27, 3, 1, style.pocketSq);
+  } else if (style.isDojoGi) {
+    // White dojo gi crossed lapels
+    px(13, 24, 6, 3, style.skin);
+    px(11, 24, 2, 3, '#c7bfb0');
+    px(12, 26, 2, 3, '#c7bfb0');
+    px(13, 28, 2, 4, '#c7bfb0');
+    px(19, 24, 2, 3, '#c7bfb0');
+    px(18, 26, 2, 3, '#c7bfb0');
+    px(16, 28, 2, 4, '#b0a796');
+  } else if (style.openCollar) {
+    // Marco Italian plum suit + open extra collar button
+    px(12, 24, 8, 8, style.topAccent);
+    px(13, 24, 6, 5, style.skin);
+    px(14, 28, 4, 1, style.skinShade);
+    px(10, 24, 3, 6, style.lapel);
+    px(19, 24, 3, 6, style.lapel);
+    px(21, 27, 2, 1, style.pocketSq);
+  } else if (style.vest) {
+    // Leon tactical vest + straps + cyan keycard badge
+    px(7, 24, 18, 8, style.topAccent);
+    px(15, 24, 2, 8, style.topShade);
+    px(9, 24, 2, 3, '#63738a');
+    px(21, 24, 2, 3, '#63738a');
+    px(8, 28, 5, 3, '#252c38');
+    px(19, 28, 5, 3, '#252c38');
+    px(20, 25, 3, 2, '#e8f1f8');
+    px(20, 25, 3, 1, style.keycard);
+  } else if (style.athletic) {
+    // Jason red athletic top + white chest stripe & collar V
+    px(13, 24, 6, 2, style.topAccent);
+    px(6, 27, 20, 2, style.topAccent);
+    px(15, 25, 2, 7, style.topShade);
+    px(15, 27, 2, 2, '#e8dfd1');
+  } else if (style.jersey18) {
+    // Ethan crisp white baseball uniform + red trim + red placket
+    px(13, 24, 6, 1, style.topAccent);
+    px(15, 24, 2, 8, style.topAccent);
+    px(9, 27, 14, 2, style.topAccent);
+    px(15, 27, 2, 2, '#ffffff');
+    px(11, 29, 3, 1, style.topAccent);
+    px(18, 29, 3, 1, style.topAccent);
+  } else if (style.plaid) {
+    // Nolan warm terracotta flannel plaid checks
+    px(8, 24, 2, 8, style.topAccent);
+    px(22, 24, 2, 8, style.topAccent);
+    px(6, 27, 20, 1, style.topAccent);
+    px(6, 30, 20, 1, style.topAccent);
+    px(11, 24, 1, 8, '#3d1f18');
+    px(15, 24, 2, 8, '#3d1f18');
+    px(20, 24, 1, 8, '#3d1f18');
+  } else if (key === 'dennis') {
+    // Dennis slate-blue hoodie + crimson chest stripe + white drawstrings
+    px(6, 26, 20, 3, style.topAccent);
+    px(13, 24, 1, 5, '#f5f8fc');
+    px(18, 24, 1, 5, '#f5f8fc');
+    px(15, 25, 2, 7, '#203854');
+  } else if (key === 'felix') {
+    // Felix olive hoodie + amber drawstrings + coral over-ear headphones
+    px(13, 24, 1, 4, style.topAccent);
+    px(18, 24, 1, 4, style.topAccent);
+    px(12, 29, 8, 3, style.topShade);
+    // Coral headphones resting on neck/shoulders
+    px(7, 23, 4, 6, OUT);
+    px(21, 23, 4, 6, OUT);
+    px(8, 24, 2, 4, style.headphones);
+    px(22, 24, 2, 4, style.headphones);
+    px(8, 24, 1, 2, '#ffa494');
+    px(22, 24, 1, 2, '#ffa494');
+    px(11, 26, 10, 1, '#262b33');
+  } else {
+    // Joe crisp rolled steel-blue dress shirt
+    px(12, 24, 8, 2, style.topShade);
+    px(13, 24, 6, 3, style.skin);
+    px(15, 26, 2, 6, style.topShade);
+    px(15, 27, 1, 1, '#d9e3f0');
+    px(15, 30, 1, 1, '#d9e3f0');
+  }
+
+  // Suppressor collar for Dennis (cyan) & Ethan (rune violet)
+  if (style.collarGlow) {
+    px(10, 22, 12, 3, OUT);
+    px(11, 23, 10, 1, '#242d3b');
+    px(13, 23, 6, 1, style.collarGlow);
+  }
+}
+
+function drawMolongMask(px, style, meta, mood) {
+  // Hair top sweeping over mask
+  px(8, 4, 16, 4, OUT);
+  px(9, 5, 14, 3, style.hair);
+  px(11, 5, 8, 1, style.hairHi);
+
+  // Full-face matte black mask silhouette
+  px(8, 7, 16, 13, OUT);
+  px(10, 20, 12, 2, OUT);
+  px(12, 22, 8, 1, OUT);
+  px(9, 8, 14, 11, style.mask);
+  px(11, 19, 10, 2, style.mask);
+  px(13, 21, 6, 1, '#10141c');
+
+  // Bevel highlight on left side of mask + central vertical dragon ridge
+  px(9, 9, 2, 9, style.maskHi);
+  px(10, 8, 4, 1, style.maskHi);
+
+  const etch = mood === 'angry' ? '#ff645a'
+    : mood === 'happy' ? '#f7d882'
+    : mood === 'embarrassed' ? '#a7bdff'
+    : '#d6e6f7';
+
+  // Vertical dragon ridge line
+  px(15, 8, 2, 11, '#39475e');
+  px(15, 9, 1, 9, mood === 'angry' ? '#ff7c73' : '#89a2c7');
+
+  // Carved eye slits & mood shift
+  const slitY = mood === 'angry' ? 13 : 12;
+  const pShift = mood === 'embarrassed' ? 1 : 0;
+  px(10, slitY, 4, 1, etch);
+  px(11 + pShift, slitY + 1, 3, 1, mood === 'angry' ? '#ff3f38' : etch);
+  px(18, slitY, 4, 1, etch);
+  px(18 + pShift, slitY + 1, 3, 1, mood === 'angry' ? '#ff3f38' : etch);
+  if (mood === 'happy') {
+    // Subtle upturned dragon gleam
+    px(10, slitY + 1, 1, 1, etch);
+    px(21, slitY + 1, 1, 1, etch);
+  }
+  if (mood === 'angry') {
+    px(10, slitY - 1, 2, 1, etch);
+    px(20, slitY - 1, 2, 1, etch);
+  }
+
+  // Coiled engraved dragon cheek lines
+  px(11, 16, 2, 1, etch);
+  px(19, 16, 2, 1, etch);
+  px(13, 17, 6, 1, etch);
+  px(12, 18, 1, 1, 'rgba(191,211,235,0.6)');
+  px(19, 18, 1, 1, 'rgba(191,211,235,0.6)');
+
+  // Embarrassed subtle tension/sweat pixel
+  if (mood === 'embarrassed') {
+    px(23, 9, 1, 2, '#9bd6ff');
+    px(23, 11, 1, 1, '#e8f7ff');
+  }
+}
+
+function drawPixelHair(px, style) {
+  const h = style.hair;
+  const hi = style.hairHi;
+
+  if (style.hairStyle === 'buzzcut') {
+    px(9, 5, 14, 3, OUT);
+    px(8, 7, 16, 4, OUT);
+    px(10, 6, 12, 3, h);
+    px(9, 8, 14, 2, h);
+    px(12, 6, 6, 1, hi);
+    return;
+  }
+
+  if (style.hairStyle === 'curly') {
+    // Felix fluffy curly tufts
+    px(8, 4, 16, 5, OUT);
+    px(6, 7, 20, 6, OUT);
+    px(8, 5, 16, 5, h);
+    px(7, 8, 18, 4, h);
+    px(9, 4, 3, 2, h);
+    px(14, 3, 4, 2, h);
+    px(19, 4, 3, 2, h);
+    px(10, 5, 3, 1, hi);
+    px(16, 5, 3, 1, hi);
+    px(8, 9, 2, 1, hi);
+    return;
+  }
+
+  if (style.hairStyle === 'waves') {
+    // Marco Venetian swept waves
+    px(7, 4, 18, 5, OUT);
+    px(6, 7, 20, 5, OUT);
+    px(8, 5, 16, 5, h);
+    px(7, 8, 18, 3, h);
+    px(16, 4, 5, 2, h);
+    px(10, 6, 8, 1, hi);
+    px(17, 5, 3, 1, hi);
+    px(8, 10, 2, 2, h);
+    px(22, 10, 2, 2, h);
+    return;
+  }
+
+  if (style.hairStyle === 'messy') {
+    // Nolan messy cowlick academic hair
+    px(7, 5, 18, 6, OUT);
+    px(10, 3, 3, 3, OUT);
+    px(16, 2, 3, 3, OUT);
+    px(8, 6, 16, 4, h);
+    px(11, 4, 2, 2, h);
+    px(17, 3, 2, 3, h);
+    px(7, 8, 2, 3, h);
+    px(23, 8, 2, 3, h);
+    px(9, 9, 3, 2, h);
+    px(14, 8, 2, 3, h);
+    px(19, 9, 3, 2, h);
+    px(11, 6, 5, 1, hi);
+    px(18, 6, 3, 1, hi);
+    return;
+  }
+
+  // Sidepart / neat_part / short_textured / short_blond / layered_street
+  px(8, 4, 16, 5, OUT);
+  px(7, 7, 18, 5, OUT);
+  px(9, 5, 14, 5, h);
+  px(8, 8, 16, 3, h);
+  px(10, 9, 3, 2, h);
+  px(15, 9, 2, 2, h);
+  px(19, 9, 3, 2, h);
+  if (style.hairStyle === 'sidepart' || style.hairStyle === 'neat_part') {
+    px(10, 6, 10, 1, hi);
+    px(11, 5, 1, 2, OUT); // subtle crisp part line
+  } else {
+    px(11, 6, 7, 1, hi);
+    px(19, 7, 2, 1, hi);
+  }
+
+  // Dennis iconic silver-cyan streak on his left forehead (viewer right!)
+  if (style.hairStreak) {
+    px(18, 6, 4, 2, style.hairStreak);
+    px(19, 8, 3, 4, style.hairStreak);
+    px(20, 12, 2, 2, style.hairStreak);
+    px(19, 7, 2, 1, '#c9f6ff');
+  }
 }
 
 function renderPortraitCanvas(spriteKey, mood = 'calm') {
   const style = CHARACTER_STYLES[spriteKey] || CHARACTER_STYLES.justin_molong;
   const meta = PORTRAIT_META[spriteKey] || PORTRAIT_META.justin_molong;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = GRID * SCALE;
+  c.height = GRID * SCALE;
   const ctx = c.getContext('2d');
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  ctx.imageSmoothingEnabled = false;
+  const px = makePx(ctx);
 
-  const outline = '#1b1410';
-
-  // Soft painterly radial studio backdrop
-  const bgG = ctx.createRadialGradient(54, 42, 10, 64, 64, 86);
-  bgG.addColorStop(0, meta.bg2);
-  bgG.addColorStop(1, meta.bg);
-  ctx.fillStyle = bgG;
-  ctx.fillRect(0, 0, 128, 128);
-
-  if (mood === 'angry') {
-    const ag = ctx.createRadialGradient(64, 64, 16, 64, 64, 80);
-    ag.addColorStop(0, 'rgba(200, 42, 42, 0.24)'); ag.addColorStop(1, 'rgba(200, 42, 42, 0)');
-    ctx.fillStyle = ag; ctx.fillRect(0, 0, 128, 128);
-  } else if (mood === 'embarrassed') {
-    const eg = ctx.createRadialGradient(64, 64, 16, 64, 64, 80);
-    eg.addColorStop(0, 'rgba(240, 104, 124, 0.18)'); eg.addColorStop(1, 'rgba(240, 104, 124, 0)');
-    ctx.fillStyle = eg; ctx.fillRect(0, 0, 128, 128);
-  }
-
-  // --- SHOULDERS & TAILORED COLLAR ---
-  const bw = style.broad ? 8 : 0;
-  const shG = ctx.createLinearGradient(16 - bw, 94, 112 + bw, 128);
-  shG.addColorStop(0, style.topShade); shG.addColorStop(0.5, style.top); shG.addColorStop(1, style.topShade);
-  ctx.fillStyle = shG;
-  ctx.beginPath();
-  ctx.moveTo(14 - bw, 128);
-  ctx.quadraticCurveTo(18 - bw, 94, 46, 90);
-  ctx.lineTo(82, 90);
-  ctx.quadraticCurveTo(110 + bw, 94, 114 + bw, 128);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = outline; ctx.lineWidth = 2.8; ctx.stroke();
-
-  if (style.suit) {
-    ctx.fillStyle = style.topAccent;
-    ctx.beginPath(); ctx.moveTo(48, 92); ctx.lineTo(80, 92); ctx.lineTo(64, 126); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = style.lapel;
-    ctx.beginPath(); ctx.moveTo(42, 92); ctx.lineTo(50, 92); ctx.lineTo(62, 124); ctx.lineTo(46, 114); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(86, 92); ctx.lineTo(78, 92); ctx.lineTo(66, 124); ctx.lineTo(82, 114); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = style.tie;
-    ctx.beginPath(); ctx.moveTo(59, 96); ctx.lineTo(69, 96); ctx.lineTo(70, 128); ctx.lineTo(58, 128); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#db4e52';
-    rr(ctx, 59, 95, 10, 7, 2, '#c94347');
-  } else if (style.openCollar) {
-    ctx.fillStyle = style.topAccent;
-    ctx.beginPath(); ctx.moveTo(46, 92); ctx.lineTo(82, 92); ctx.lineTo(64, 124); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = style.skin;
-    ctx.beginPath(); ctx.moveTo(54, 92); ctx.lineTo(74, 92); ctx.lineTo(64, 114); ctx.closePath(); ctx.fill();
-  } else if (style.vest) {
-    rr(ctx, 34, 94, 60, 34, 8, style.topAccent, '#1b1f26', 2);
-    ctx.fillStyle = style.top; ctx.fillRect(60, 94, 8, 34);
-  } else if (style.jersey18) {
-    ctx.fillStyle = style.topAccent;
-    ctx.fillRect(61, 94, 6, 34);
-    ctx.fillRect(40, 106, 48, 5);
-  } else if (style.isDojoGi) {
-    ctx.strokeStyle = '#c4bdb0'; ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.moveTo(46, 92); ctx.lineTo(74, 128); ctx.moveTo(82, 92); ctx.lineTo(54, 128); ctx.stroke();
-  } else {
-    ctx.fillStyle = style.topAccent;
-    ctx.beginPath(); ctx.moveTo(50, 93); ctx.lineTo(78, 93); ctx.lineTo(64, 122); ctx.closePath(); ctx.fill();
-  }
-
-  if (style.headphones) {
-    rr(ctx, 29, 93, 15, 21, 6, style.headphones, outline, 2.2);
-    rr(ctx, 84, 93, 15, 21, 6, style.headphones, outline, 2.2);
-  }
-
-  // --- NECK & COLLAR ---
-  const neckG = ctx.createLinearGradient(52, 78, 76, 98);
-  neckG.addColorStop(0, style.isMasked ? '#141820' : style.skinShade);
-  neckG.addColorStop(1, style.isMasked ? '#222836' : style.skin);
-  rr(ctx, 52, 76, 24, 24, 8, neckG, outline, 2.4);
-  if (style.collarGlow) {
-    rr(ctx, 48, 86, 32, 9, 4, '#1b222c', outline, 1.8);
-    rr(ctx, 54, 88.5, 20, 4, 2, style.collarGlow);
-  }
-
-  // --- HEAD ---
-  const cx = 64;
-  const cy = 54;
+  drawBackdrop(px, meta, mood);
+  drawShoulders(px, spriteKey, style);
 
   if (style.isMasked) {
-    const mg = ctx.createRadialGradient(54, 42, 6, 64, 54, 38);
-    mg.addColorStop(0, style.maskHi); mg.addColorStop(0.55, style.mask); mg.addColorStop(1, '#0d1016');
-    ctx.fillStyle = mg;
-    ctx.beginPath(); ctx.ellipse(cx, cy, 30, 34, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = outline; ctx.lineWidth = 3; ctx.stroke();
-    // Hair sweep above mask
-    ctx.fillStyle = style.hair;
-    ctx.beginPath(); ctx.ellipse(cx, 24, 32, 14, 0, Math.PI, Math.PI * 2); ctx.fill();
-    // Etched silver-slate dragon pattern on mask
-    const etch = mood === 'angry' ? '#e6655c' : mood === 'happy' ? '#f2d080' : style.maskEtch;
-    ctx.strokeStyle = etch; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(42, 44); ctx.quadraticCurveTo(50, 40, 58, 45); ctx.moveTo(86, 44); ctx.quadraticCurveTo(78, 40, 70, 45); ctx.stroke();
-    ctx.fillStyle = mood === 'angry' ? '#e35650' : etch;
-    ctx.beginPath(); ctx.ellipse(50, 52, 7, 3, 0.14, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(78, 52, 7, 3, -0.14, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(167,186,212,0.55)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(64, 34); ctx.lineTo(64, 72); ctx.moveTo(50, 68); ctx.quadraticCurveTo(64, 75, 78, 68); ctx.stroke();
+    drawMolongMask(px, style, meta, mood);
   } else {
     // Ears
-    ctx.fillStyle = style.skinShade;
-    ctx.beginPath(); ctx.ellipse(32, 56, 5.5, 9, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = outline; ctx.lineWidth = 2; ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(96, 56, 5.5, 9, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    px(6, 14, 2, 4, OUT);
+    px(24, 14, 2, 4, OUT);
+    px(7, 15, 1, 2, style.skinShade);
+    px(24, 15, 1, 2, style.skinShade);
 
-    // Sculpted face oval with soft cheekbone & jaw shading
-    const fg = ctx.createRadialGradient(56, 44, 8, 64, 56, 38);
-    fg.addColorStop(0, style.skin); fg.addColorStop(0.74, style.skin); fg.addColorStop(1, style.skinShade);
-    ctx.fillStyle = fg;
-    ctx.beginPath();
-    ctx.moveTo(35, 48);
-    ctx.quadraticCurveTo(35, 22, 64, 22);
-    ctx.quadraticCurveTo(93, 22, 93, 48);
-    ctx.quadraticCurveTo(93, 74, 74, 84);
-    ctx.quadraticCurveTo(64, 88, 54, 84);
-    ctx.quadraticCurveTo(35, 74, 35, 48);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = outline; ctx.lineWidth = 2.8; ctx.stroke();
+    // Sculpted face silhouette with jaw variation
+    const wideJaw = style.jaw === 'square';
+    px(8, 7, 16, 13, OUT);
+    px(wideJaw ? 9 : 10, 20, wideJaw ? 14 : 12, 2, OUT);
+    px(12, 22, 8, 1, OUT);
 
-    // Subtle nose bridge shadow
-    ctx.strokeStyle = style.skinShade; ctx.lineWidth = 2; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(64, 52); ctx.lineTo(63, 62); ctx.lineTo(66, 63); ctx.stroke();
+    px(9, 8, 14, 12, style.skin);
+    px(wideJaw ? 10 : 11, 20, wideJaw ? 12 : 10, 1, style.skin);
+    px(13, 21, 6, 1, style.skinShade);
 
-    // Layered hand-painted hair & bangs with glossy highlight arc
-    ctx.fillStyle = style.hair;
-    ctx.beginPath();
-    ctx.moveTo(32, 52);
-    ctx.quadraticCurveTo(28, 16, 64, 14);
-    ctx.quadraticCurveTo(100, 16, 96, 52);
-    ctx.quadraticCurveTo(90, 36, 80, 34);
-    ctx.quadraticCurveTo(70, 42, 60, 33);
-    ctx.quadraticCurveTo(48, 42, 32, 52);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = outline; ctx.lineWidth = 2.4; ctx.stroke();
+    // Crisp cel-shaded cheek & chin shadows
+    px(9, 10, 1, 9, style.skinShade);
+    px(22, 10, 1, 9, style.skinShade);
+    px(11, 19, 10, 1, style.skinShade);
+    // Nose bridge pixel
+    px(15, 15, 1, 2, style.skinShade);
+    px(16, 16, 1, 1, style.skinShade);
 
-    ctx.strokeStyle = style.hairHi; ctx.lineWidth = 4; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(64, 38, 20, Math.PI * 1.18, Math.PI * 1.82); ctx.stroke();
+    // Hair
+    drawPixelHair(px, style);
 
-    if (style.hairStreak) {
-      ctx.fillStyle = style.hairStreak;
-      ctx.beginPath();
-      ctx.moveTo(38, 26); ctx.quadraticCurveTo(50, 34, 44, 54); ctx.quadraticCurveTo(34, 44, 38, 26);
-      ctx.fill();
-    }
-
+    // Ethan crisp white baseball cap with bold red brim
     if (style.cap) {
-      ctx.fillStyle = style.cap;
-      ctx.beginPath(); ctx.ellipse(64, 28, 34, 18, 0, Math.PI, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = outline; ctx.lineWidth = 2.6; ctx.stroke();
-      rr(ctx, 24, 24, 80, 10, 5, style.capBrim, outline, 2.2);
+      px(7, 3, 18, 6, OUT);
+      px(8, 4, 16, 4, style.cap);
+      px(14, 3, 4, 1, style.capBrim);
+      px(15, 5, 2, 2, style.capBrim); // red cap emblem
+      px(6, 8, 20, 2, OUT);
+      px(7, 8, 18, 1, style.capBrim);
+      px(8, 9, 16, 1, style.capBrim);
+      px(9, 5, 4, 1, '#ffffff');
     }
 
-    // --- EXPRESSIVE EYEBROWS ---
-    ctx.strokeStyle = style.hair; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+    // --- MOOD-DRIVEN EYEBROWS ---
+    const browCol = style.hair;
+    const byOff = style.glasses ? -1 : 0; // lift brows 1px cleanly above glasses frame
     if (mood === 'angry') {
-      ctx.beginPath(); ctx.moveTo(41, 44); ctx.lineTo(57, 49); ctx.moveTo(87, 44); ctx.lineTo(71, 49); ctx.stroke();
+      px(10, 11 + byOff, 2, 1, browCol); px(12, 12 + byOff, 2, 1, browCol);
+      px(20, 11 + byOff, 2, 1, browCol); px(18, 12 + byOff, 2, 1, browCol);
     } else if (mood === 'embarrassed') {
-      ctx.beginPath(); ctx.moveTo(41, 49); ctx.lineTo(56, 45); ctx.moveTo(87, 49); ctx.lineTo(72, 45); ctx.stroke();
+      px(10, 12 + byOff, 2, 1, browCol); px(12, 11 + byOff, 2, 1, browCol);
+      px(20, 12 + byOff, 2, 1, browCol); px(18, 11 + byOff, 2, 1, browCol);
     } else if (mood === 'happy') {
-      ctx.beginPath(); ctx.moveTo(42, 44); ctx.quadraticCurveTo(50, 41, 57, 44); ctx.moveTo(71, 44); ctx.quadraticCurveTo(78, 41, 86, 44); ctx.stroke();
+      px(10, 11 + byOff, 4, 1, browCol); px(11, 10 + byOff, 2, 1, browCol);
+      px(18, 11 + byOff, 4, 1, browCol); px(19, 10 + byOff, 2, 1, browCol);
     } else {
-      ctx.beginPath(); ctx.moveTo(42, 46); ctx.lineTo(57, 46); ctx.moveTo(71, 46); ctx.lineTo(86, 46); ctx.stroke();
+      px(10, 12 + byOff, 4, 1, browCol);
+      px(18, 12 + byOff, 4, 1, browCol);
     }
 
-    // Leon left brow scar
+    // Leon left brow tail scar (viewer right)
     if (meta.browScar) {
-      ctx.strokeStyle = '#efd2bc'; ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(83, 40); ctx.lineTo(80, 51); ctx.stroke();
+      px(21, 11, 1, 2, '#f7e0c8');
     }
 
-    // --- EXPRESSIVE EYES ---
-    const eyeH = mood === 'angry' ? 4.8 : 6.2;
-    const eyeY = mood === 'angry' ? 54 : 53;
-    const pShift = mood === 'embarrassed' ? 2.6 : 0;
-    for (const ex of [50, 78]) {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.ellipse(ex, eyeY, 7.6, eyeH, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = outline; ctx.lineWidth = 1.6; ctx.stroke();
-      ctx.fillStyle = meta.eye;
-      ctx.beginPath(); ctx.arc(ex + pShift, eyeY, 4.3, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#120e0d';
-      ctx.beginPath(); ctx.arc(ex + pShift, eyeY, 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(ex + pShift - 1.5, eyeY - 1.6, 1.5, 0, Math.PI * 2); ctx.fill();
+    // --- EXPRESSIVE PIXEL EYES ---
+    const pShift = mood === 'embarrassed' ? 1 : 0;
+    const ey = 13;
+    const eyeH = mood === 'angry' ? 2 : 3;
+    for (const ex of [10, 18]) {
+      px(ex, ey, 4, eyeH, '#ffffff');
+      px(ex + 1 + pShift, ey, 2, eyeH, meta.eye);
+      px(ex + 1 + pShift, ey + (eyeH === 3 ? 1 : 0), 1, 1, '#0d0908');
+      px(ex + pShift, ey, 1, 1, '#ffffff'); // catchlight
+      // Upper lash bar
+      px(ex, ey - 1, 4, 1, OUT);
       if (mood === 'happy') {
-        ctx.beginPath(); ctx.arc(ex + 2, eyeY + 2, 1.0, 0, Math.PI * 2); ctx.fill();
+        px(ex + 2, ey + 2, 1, 1, '#ffffff');
       }
     }
 
-    // Crisp translucent glasses with specular gleam
+    // Crisp pixel glasses (Justin rect dark, Jason rect dark, Nolan sharp silver-steel wire)
     if (style.glasses) {
-      rr(ctx, 39, 46, 22, 15, 3.5, 'rgba(205, 238, 255, 0.22)', style.glasses, 2.5);
-      rr(ctx, 67, 46, 22, 15, 3.5, 'rgba(205, 238, 255, 0.22)', style.glasses, 2.5);
-      ctx.strokeStyle = style.glasses; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(61, 52); ctx.lineTo(67, 52); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.62)'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(43, 49); ctx.lineTo(48, 54); ctx.moveTo(71, 49); ctx.lineTo(76, 54); ctx.stroke();
+      const g = spriteKey === 'nolan' ? '#6d7f94' : style.glasses;
+      const gHi = spriteKey === 'nolan' ? '#d4e4f5' : null;
+      const lensTint = 'rgba(195, 236, 255, 0.25)';
+      // Left lens
+      px(9, 12, 6, 1, g);
+      px(9, 16, 6, 1, g);
+      px(9, 12, 1, 5, g);
+      px(14, 12, 1, 5, g);
+      px(10, 13, 4, 3, lensTint);
+      px(10, 13, 1, 1, 'rgba(255,255,255,0.75)');
+      // Bridge
+      px(15, 13, 2, 1, g);
+      // Right lens
+      px(17, 12, 6, 1, g);
+      px(17, 16, 6, 1, g);
+      px(17, 12, 1, 5, g);
+      px(22, 12, 1, 5, g);
+      px(18, 13, 4, 3, lensTint);
+      px(18, 13, 1, 1, 'rgba(255,255,255,0.75)');
+      if (gHi) {
+        px(10, 12, 2, 1, gHi);
+        px(18, 12, 2, 1, gHi);
+      }
     }
 
-    // Soft cheek blush gradient on embarrassed mood
+    // Embarrassed blush + sweat drop
     if (mood === 'embarrassed') {
-      for (const bx of [45, 83]) {
-        const bg = ctx.createRadialGradient(bx, 64, 2, bx, 64, 12);
-        bg.addColorStop(0, 'rgba(235, 86, 102, 0.62)'); bg.addColorStop(1, 'rgba(235, 86, 102, 0)');
-        ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(bx, 64, 12, 0, Math.PI * 2); ctx.fill();
-      }
+      px(10, 17, 3, 2, '#f0788a');
+      px(19, 17, 3, 2, '#f0788a');
+      px(11, 17, 1, 1, '#ffa6b3');
+      px(20, 17, 1, 1, '#ffa6b3');
+      px(23, 9, 1, 2, '#8ed3ff');
+      px(23, 11, 1, 1, '#e6f7ff');
     }
 
-    // Freckles (Felix)
+    // Felix nose-bridge freckles
     if (meta.freckles) {
-      ctx.fillStyle = 'rgba(176, 118, 84, 0.72)';
-      for (const [fx, fy] of [[44, 63], [49, 65], [79, 65], [84, 63]]) {
-        ctx.beginPath(); ctx.arc(fx, fy, 1.3, 0, Math.PI * 2); ctx.fill();
+      px(11, 17, 1, 1, '#b57452');
+      px(13, 17, 1, 1, '#b57452');
+      px(18, 17, 1, 1, '#b57452');
+      px(20, 17, 1, 1, '#b57452');
+    }
+
+    // --- EXPRESSIVE PIXEL MOUTH ---
+    if (mood === 'happy') {
+      px(14, 19, 4, 1, '#fff8f0');
+      px(13, 18, 1, 1, meta.mouth);
+      px(18, 18, 1, 1, meta.mouth);
+      px(14, 20, 4, 1, meta.mouth);
+    } else if (mood === 'angry') {
+      px(14, 18, 4, 1, '#6e2d26');
+      px(13, 19, 1, 1, '#6e2d26');
+      px(18, 19, 1, 1, '#6e2d26');
+    } else if (mood === 'embarrassed') {
+      px(14, 19, 1, 1, meta.mouth);
+      px(15, 18, 2, 1, meta.mouth);
+      px(17, 19, 1, 1, meta.mouth);
+    } else {
+      // Calm (Marco gets subtle charming pixel smirk)
+      px(14, 19, 4, 1, meta.mouth);
+      if (spriteKey === 'marco' || spriteKey === 'felix') {
+        px(18, 18, 1, 1, meta.mouth);
       }
     }
-
-    // --- EXPRESSIVE MOUTH ---
-    ctx.strokeStyle = meta.mouth; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
-    if (mood === 'happy') {
-      ctx.beginPath(); ctx.moveTo(54, 71); ctx.quadraticCurveTo(64, 79, 74, 71); ctx.stroke();
-    } else if (mood === 'angry') {
-      ctx.strokeStyle = '#6e322a';
-      ctx.beginPath(); ctx.moveTo(55, 74); ctx.quadraticCurveTo(64, 69, 73, 74); ctx.stroke();
-    } else if (mood === 'embarrassed') {
-      ctx.beginPath(); ctx.moveTo(58, 72); ctx.quadraticCurveTo(64, 70, 70, 73); ctx.stroke();
-    } else {
-      ctx.beginPath(); ctx.moveTo(55, 72); ctx.quadraticCurveTo(64, 74, 73, 71); ctx.stroke();
-    }
   }
 
-  // Signature kinetic sparks (Dennis electric, Nolan ember)
+  // Character signature sparks (Dennis cyan bio-arcs / Nolan orange embers)
   if (meta.sparks && (mood === 'embarrassed' || mood === 'angry')) {
-    ctx.fillStyle = meta.sparks;
-    for (const [sx, sy, sr] of [[18, 28, 3.2], [108, 38, 3], [22, 82, 2.8], [104, 78, 3.2]]) {
-      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
-    }
+    px(4, 6, 1, 2, meta.sparks);
+    px(3, 7, 3, 1, '#fff5db');
+    px(26, 9, 1, 2, meta.sparks);
+    px(25, 10, 3, 1, '#fff5db');
+    px(5, 20, 2, 1, meta.sparks);
+    px(25, 21, 1, 2, meta.sparks);
   }
 
-  // Subtle brass vignette border
-  ctx.strokeStyle = 'rgba(38, 22, 12, 0.85)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, 124, 124);
-  ctx.strokeStyle = meta.rim;
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(5, 5, 118, 118);
+  // Crisp pixel frame (outer dark ink + inner themed brass/metal rim)
+  px(0, 0, GRID, 1, OUT);
+  px(0, GRID - 1, GRID, 1, OUT);
+  px(0, 0, 1, GRID, OUT);
+  px(GRID - 1, 0, 1, GRID, OUT);
+  px(1, 1, GRID - 2, 1, meta.rim);
+  px(1, GRID - 2, GRID - 2, 1, meta.rim);
+  px(1, 1, 1, GRID - 2, meta.rim);
+  px(GRID - 2, 1, 1, GRID - 2, meta.rim);
 
   return c;
 }
