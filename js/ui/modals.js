@@ -1,0 +1,702 @@
+// Modals for Surveillance & Buyer Encrypted Messages, Collection & Gear, 9-Resident Dossier & Memories, Settings/Saves, and Welcome Key Setup
+
+import { getRelationshipStage } from '../sim/relationships.js';
+import { getTensionTier, getReserveTier, getTrainingTier } from '../sim/settlement.js';
+import { ensureEconomyState, formatMl, getUpgradeCost, getEconomyConfig } from '../sim/economy.js';
+import { ensureDungeonState, getAvailableDungeonActions, getSessionStateMeta, getAbsoluteMinutes } from '../sim/dungeon.js';
+import { exportSavePayload, validateImportedSave } from '../sim/state.js';
+import { getApiKey, setApiKey, getModel, setModel, DEFAULT_MODEL } from '../llm/deepseek.js';
+
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function renderMonitorModal(container, state, { onResolveBuyer, onTriggerBuyerNow }) {
+  const draw = () => {
+    const queueHtml = state.buyerQueue.length > 0
+      ? state.buyerQueue.map((ev) => `
+          <div class="parch-box alert-box">
+            <div class="parch-title">
+              <span>🔐 ${esc(ev.title)}</span>
+              <span class="parch-sub">Day ${ev.triggeredDay || state.clock.day} ${ev.triggeredTime || ''}</span>
+            </div>
+            <p class="parch-text">${esc(ev.body)}</p>
+            <div class="btn-stack">
+              ${ev.choices.map((c) => `<button type="button" class="pixel-btn" data-ev="${esc(ev.instanceId || ev.id)}" data-choice="${esc(c.id)}">${esc(c.label)}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')
+      : `<div class="parch-box">
+          <div class="parch-title">
+            <span>🔐 买家加密信道</span>
+            <button type="button" class="pixel-btn pixel-btn-xs" id="btn-pull-buyer">检查新加密讯息</button>
+          </div>
+          <p class="parch-sub">当前暂无待处理的买家催单/验货消息。可等待时钟推进触发，或手动轮询加密信道。</p>
+        </div>`;
+
+    const logsHtml = state.logs.slice(0, 30).map((l) => `
+      <div class="memory-item">
+        <strong>[Day ${l.day} ${esc(l.time)}] ${esc(l.source)}</strong><br>
+        ${esc(l.text)}
+      </div>
+    `).join('');
+
+    container.innerHTML = `
+      ${queueHtml}
+      <div class="parch-box">
+        <div class="parch-title"><span>📡 监控分屏 · 属下面报 · 设施纪事（信息迷雾）</span></div>
+        <div class="btn-stack">${logsHtml || '<p class="parch-sub">暂无记录。</p>'}</div>
+      </div>
+    `;
+
+    const pullBtn = container.querySelector('#btn-pull-buyer');
+    if (pullBtn) {
+      pullBtn.addEventListener('click', () => {
+        onTriggerBuyerNow();
+        draw();
+      });
+    }
+
+    container.querySelectorAll('[data-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onResolveBuyer(btn.dataset.ev, btn.dataset.choice);
+        draw();
+      });
+    });
+  };
+
+  draw();
+}
+
+export function renderCollectionModal(container, state, data, {
+  initialTab = 'dungeon',
+  initialNpcId = 'jason',
+  onRunSettlement,
+  onRunTraining,
+  onToggleGear,
+  onDungeonAction,
+  onRefineEssence,
+  onExportEssence,
+  onBuyUpgrade,
+  onUseConsumable
+}) {
+  const dungeonData = data.dungeon;
+  let activeTab = initialTab;
+  let selectedNpcId = initialNpcId && initialNpcId !== 'justin' && state.npcs[initialNpcId] ? initialNpcId : 'jason';
+  let consumableTargetId = selectedNpcId;
+
+  const nonPlayerChars = data.characters.filter((c) => c.id !== 'justin');
+  const captives = ['jason', 'ethan', 'dennis', 'nolan'];
+
+  const renderDungeonTab = () => {
+    const econ = ensureEconomyState(state, dungeonData);
+    const dungeon = ensureDungeonState(state, dungeonData);
+    const session = dungeon.sessions[selectedNpcId];
+    const npc = state.npcs[selectedNpcId];
+    const meta = getSessionStateMeta(session.sessionState, dungeonData);
+    const nowMin = getAbsoluteMinutes(state);
+    const evaluatedActions = getAvailableDungeonActions(state, data, selectedNpcId);
+    const charTabs = nonPlayerChars.map((c) => `
+      <button type="button" class="tab-btn ${selectedNpcId === c.id ? 'active' : ''}" data-dung-npc="${c.id}">
+        ${esc(c.id === 'leon' ? 'Leon' : c.name.split(' ')[0])}
+      </button>
+    `).join('');
+
+    const tagsHtml = session.activeTags.length > 0
+      ? session.activeTags.map((t) => {
+        const rem = Math.max(1, Math.ceil(t.expiresAtMin - nowMin));
+        const isOv = t.tag === 'OVERLOADED';
+        return `<span class="tag-chip ${isOv ? 'overload' : ''}">${esc(t.label)} · ${rem}m</span>`;
+      }).join('')
+      : '<span class="parch-sub">无活跃临时标签</span>';
+
+    const categories = Object.entries(dungeonData?.categories || {})
+      .sort((a, b) => (a[1].order || 99) - (b[1].order || 99));
+
+    const groupsHtml = categories.map(([catKey, catInfo]) => {
+      const items = evaluatedActions.filter((e) => e.action.category === catKey);
+      if (items.length === 0) return '';
+      const cards = items.map((item) => {
+        const a = item.action;
+        const yieldBadge = a.economy?.settleAftercarePool
+          ? (item.aftercarePreviewDeciml > 0 ? `结晶收尾约 +${formatMl(item.aftercarePreviewDeciml)}` : '结束会话并解除临时约束')
+          : (item.estimatedYieldDeciml > 0 ? `预估 +${formatMl(item.estimatedYieldDeciml)}` : '无直接精华产出');
+        const costParts = [];
+        if ((a.costs?.stamina || 0) > 0) costParts.push(`体力-${a.costs.stamina}`);
+        else if ((a.costs?.stamina || 0) < 0) costParts.push(`体力+${Math.abs(a.costs.stamina)}`);
+        if ((a.costs?.essenceDeciml || 0) > 0) costParts.push(`消耗 ${formatMl(a.costs.essenceDeciml)}`);
+        if ((a.costs?.cooldownMin || 0) > 0) costParts.push(`冷却 ${a.costs.cooldownMin}m`);
+
+        const btnCls = a.intensityTier >= 3 ? 'pixel-btn pixel-btn-xs pixel-btn-danger'
+          : (a.category === 'AFTERCARE' || a.category === 'REWARD') ? 'pixel-btn pixel-btn-xs pixel-btn-primary'
+            : 'pixel-btn pixel-btn-xs';
+
+        return `
+          <div class="action-card ${item.enabled ? '' : 'locked'}">
+            <div class="action-card-top">
+              <strong>${esc(a.displayName)} <span class="parch-sub">T${a.intensityTier}</span></strong>
+              <button type="button" class="${btnCls}" data-dung-act="${esc(a.id)}" ${item.enabled ? '' : 'disabled'}>执行</button>
+            </div>
+            <div class="parch-sub">${esc(a.desc)}</div>
+            <div class="action-meta-row">
+              <span class="action-yield">${esc(yieldBadge)}</span>
+              <span>${esc(costParts.join(' · '))}</span>
+              ${a.fadeSettlement ? '<span>· 淡出结算</span>' : ''}
+            </div>
+            ${!item.enabled ? `<div class="action-lock">🔒 ${esc(item.lockReasons.join('；'))}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="parch-box">
+          <div class="parch-title"><span>${esc(catInfo.label)}</span></div>
+          <div class="btn-stack">${cards}</div>
+        </div>
+      `;
+    }).join('');
+
+    const staminaPct = Math.round(session.stamina);
+    const stressPct = Math.round(session.stress);
+    const trustPct = Math.round(session.trust);
+    const discPct = Math.round(npc.disciplineTraining ?? 20);
+    const tensionPct = Math.round(npc.tension ?? 30);
+
+    return `
+      <div class="char-tab-grid">${charTabs}</div>
+      <div class="parch-box">
+        <div class="parch-title">
+          <span>⛓ ${esc(npc.name)}</span>
+          <span class="dungeon-state-pill" style="background:${meta.color}">${esc(meta.label)}</span>
+        </div>
+        <p class="parch-sub" style="margin:0;">${esc(meta.desc)}</p>
+        <div class="kpi-grid">
+          <div class="kpi-cell">能量精华储量<strong>${formatMl(econ.essenceDeciml)} / ${formatMl(econ.vesselCapacityDeciml)}</strong></div>
+          <div class="kpi-cell">本轮安抚结晶池<strong>${formatMl(session.aftercarePoolDeciml)}</strong></div>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">体力</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${staminaPct}%;background:${staminaPct <= 20 ? '#c4423d' : '#4e9a69'}"></div></div>
+          <span style="width:30px;text-align:right;">${staminaPct}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">张力</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${tensionPct}%;background:${tensionPct >= 85 ? '#c4423d' : tensionPct >= 60 ? '#d99b38' : '#5d90b8'}"></div></div>
+          <span style="width:30px;text-align:right;">${tensionPct}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">压力</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${stressPct}%;background:${stressPct >= 80 ? '#c4423d' : '#c98b3e'}"></div></div>
+          <span style="width:30px;text-align:right;">${stressPct}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">信任</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${trustPct}%;background:#6ba6d9"></div></div>
+          <span style="width:30px;text-align:right;">${trustPct}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">纪律</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${discPct}%;background:#6b7699"></div></div>
+          <span style="width:30px;text-align:right;">${discPct}</span>
+        </div>
+        <div class="tag-chip-row">${tagsHtml}</div>
+      </div>
+      ${groupsHtml}
+    `;
+  };
+
+  const renderEconomyTab = () => {
+    const econ = ensureEconomyState(state, dungeonData);
+    const cfg = getEconomyConfig(dungeonData);
+    const capPct = Math.min(100, Math.round((econ.essenceDeciml / Math.max(1, econ.vesselCapacityDeciml)) * 100));
+
+    const targetOptions = nonPlayerChars.map((c) => `
+      <option value="${c.id}" ${consumableTargetId === c.id ? 'selected' : ''}>${esc(c.name)}</option>
+    `).join('');
+
+    const consumablesHtml = (dungeonData?.consumables || []).map((cons) => {
+      const unit = cons.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
+      const bal = cons.resource === 'refined' ? econ.refinedDeciml : econ.essenceDeciml;
+      const canAfford = bal >= cons.costDeciml;
+      return `
+        <div class="action-card ${canAfford ? '' : 'locked'}">
+          <div class="action-card-top">
+            <strong>${esc(cons.name)}</strong>
+            <button type="button" class="pixel-btn pixel-btn-xs pixel-btn-primary" data-cons="${esc(cons.id)}" ${canAfford ? '' : 'disabled'}>消耗 ${formatMl(cons.costDeciml, { unit })}</button>
+          </div>
+          <div class="parch-sub">${esc(cons.desc)}</div>
+        </div>
+      `;
+    }).join('');
+
+    const upgradesHtml = (dungeonData?.upgrades || []).map((u) => {
+      const lv = econ.upgrades[u.id] || 1;
+      const maxed = lv >= u.maxLevel;
+      const { rawCostDeciml, refinedCostDeciml } = getUpgradeCost(u, lv);
+      const afford = !maxed && econ.essenceDeciml >= rawCostDeciml && econ.refinedDeciml >= refinedCostDeciml;
+      const costText = maxed
+        ? '已满级'
+        : `${formatMl(rawCostDeciml)}${refinedCostDeciml > 0 ? ` + ${formatMl(refinedCostDeciml, { unit: cfg.refinedUnitSymbol })}` : ''}`;
+      return `
+        <div class="action-card ${!maxed && !afford ? 'locked' : ''}">
+          <div class="action-card-top">
+            <strong>${esc(u.name)} · Lv.${lv}/${u.maxLevel}</strong>
+            <button type="button" class="pixel-btn pixel-btn-xs" data-upg="${esc(u.id)}" ${afford ? '' : 'disabled'}>${esc(costText)}</button>
+          </div>
+          <div class="parch-sub">${esc(u.desc)}</div>
+        </div>
+      `;
+    }).join('');
+
+    const ledgerHtml = (econ.ledger || []).slice(0, 20).map((entry) => {
+      const unit = entry.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
+      const pos = entry.deltaDeciml >= 0;
+      const sign = pos ? '+' : '';
+      return `
+        <div class="ledger-row">
+          <span><strong>[D${entry.day} ${esc(entry.time)}]</strong> ${esc(entry.reason)}${entry.overflowLossDeciml > 0 ? ` <em style="color:#9e2d28;">(溢损 ${formatMl(entry.overflowLossDeciml)})</em>` : ''}</span>
+          <span class="${pos ? 'led-pos' : 'led-neg'}">${sign}${formatMl(entry.deltaDeciml, { unit })}</span>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="parch-box">
+        <div class="parch-title">
+          <span>💧 能量精华储液槽（ml）</span>
+          <span class="parch-sub">${capPct}% 已占</span>
+        </div>
+        <div class="essence-tank-track"><div class="essence-tank-fill" style="width:${capPct}%"></div></div>
+        <div class="kpi-grid">
+          <div class="kpi-cell">基础精华储量<strong>${formatMl(econ.essenceDeciml)} / ${formatMl(econ.vesselCapacityDeciml)}</strong></div>
+          <div class="kpi-cell">高纯精华（浓缩）<strong>${formatMl(econ.refinedDeciml, { unit: cfg.refinedUnitSymbol })}</strong></div>
+          <div class="kpi-cell">累计产出 / 消耗<strong>${formatMl(econ.totalEarnedDeciml)} / ${formatMl(econ.totalSpentDeciml)}</strong></div>
+          <div class="kpi-cell">溢出折损 / 资金<strong>${formatMl(econ.overflowLossDeciml)} / $${state.metrics.funds.toLocaleString()}</strong></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-xs" id="btn-refine-1" ${econ.essenceDeciml >= cfg.refineInputDeciml ? '' : 'disabled'}>提纯 1 批（100.0 → 10.0 高纯 ml）</button>
+          <button type="button" class="pixel-btn pixel-btn-xs" id="btn-export-10" ${econ.essenceDeciml >= 100 ? '' : 'disabled'}>冷链变现 10.0 ml（+$${(10 * cfg.exportRateUsdPerMl).toLocaleString()}）</button>
+          <button type="button" class="pixel-btn pixel-btn-xs" id="btn-export-50" ${econ.essenceDeciml >= 500 ? '' : 'disabled'}>冷链变现 50.0 ml（+$${(50 * cfg.exportRateUsdPerMl).toLocaleString()}）</button>
+        </div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title">
+          <span>🧴 后勤消耗品（以 ml 支付）</span>
+          <select id="sel-cons-target" style="font-size:11px;padding:2px 4px;border:1.5px solid #2b180d;border-radius:3px;background:#fffaf0;">${targetOptions}</select>
+        </div>
+        <div class="btn-stack">${consumablesHtml}</div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>🏗 设施扩建与工位升级</span></div>
+        <div class="btn-stack">${upgradesHtml}</div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>📜 能量精华原子流水账（最近 20 笔）</span></div>
+        <div class="btn-stack">${ledgerHtml || '<p class="parch-sub">暂无流水记录。</p>'}</div>
+      </div>
+    `;
+  };
+
+  const renderLegacyCollectionTab = () => {
+    const jason = state.npcs.jason;
+    const leon = state.npcs.leon;
+    const jRes = getReserveTier(jason.reserve);
+    const jTen = getTensionTier(jason.tension);
+    const trainingRowsHtml = captives.map((id) => {
+      const st = state.npcs[id];
+      const phy = Math.round(st.physicalTraining ?? 50);
+      const disc = Math.round(st.disciplineTraining ?? 20);
+      const disabled = id === 'jason' && st.sedated ? 'disabled' : '';
+      return `
+        <div class="memory-item">
+          <strong>${esc(st.name)}</strong> · 体能/异能 ${phy}（${getTrainingTier(phy)}）｜纪律规程 ${disc}（${getTrainingTier(disc)}）
+          <div class="btn-row" style="margin-top:5px;">
+            <button type="button" class="pixel-btn pixel-btn-xs" data-train-track="physical" data-train-npc="${id}" data-strict="measured" ${disabled}>体能/异能训</button>
+            <button type="button" class="pixel-btn pixel-btn-xs" data-train-track="discipline" data-train-npc="${id}" data-strict="measured" ${disabled}>规程纪律训</button>
+            <button type="button" class="pixel-btn pixel-btn-xs pixel-btn-danger" data-train-track="discipline" data-train-npc="${id}" data-strict="strict" ${disabled}>严厉奖惩核查</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="parch-box">
+        <div class="parch-title">
+          <span>🧪 样本采集区 · 过程淡出结算</span>
+          <span class="parch-sub">已出货 ${state.metrics.deliveriesCompleted} 批</span>
+        </div>
+        <p class="parch-text">
+          Jason 当前状态：${jason.sedated ? 'Day 1 药效深睡中（需等待上午 10:00 苏醒）' : `样本存量「${jRes.label}」· 生理张力「${jTen.label}」· 代谢饥饿「${jason.hunger === 'famished' ? '非常饿' : jason.hunger === 'hungry' ? '喊饿' : '暂饱'}」`}。
+          完成采集除资金回款外，也将直接提取能量精华（ml）入主储液槽。
+        </p>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn pixel-btn-primary" id="btn-collect-jason" ${jason.sedated ? 'disabled' : ''}>克制流程采集 Jason（过程淡出）</button>
+          <button type="button" class="pixel-btn pixel-btn-danger" id="btn-collect-force" ${jason.sedated ? 'disabled' : ''}>强压采集（顺从↑ / 好感↓）</button>
+        </div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>🥊 双轨训练排班（体能/异能 + 纪律规程）</span></div>
+        <p class="parch-sub">两条并行训练线记入居民记忆与档案：体能/异能训练维持收容体质与效率，纪律规程训练核查称呼、姿态、等待许可与奖惩记录。</p>
+        <div class="btn-stack">${trainingRowsHtml}</div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title">
+          <span>🛡 Leon 装备例行维护</span>
+          <span class="parch-sub">主钥归属：墨龙</span>
+        </div>
+        <p class="parch-text">Leon 按「工作报告 → 墨龙批复 → 采集区限时监控维护 → 复位上锁」流程执行。当前张力：${getTensionTier(leon.tension).label}。</p>
+        <div class="btn-row">
+          <button type="button" class="pixel-btn" id="btn-leon-maint">批复并执行例行清洁维护（淡出结算）</button>
+          <button type="button" class="pixel-btn" id="btn-jason-meal">为 Jason 配送双倍热餐（恢复饥饿）</button>
+        </div>
+      </div>
+    `;
+  };
+
+  const renderGearTab = () => {
+    const gearListHtml = nonPlayerChars.map((c) => {
+      const st = state.npcs[c.id];
+      return `
+        <div class="parch-box">
+          <div class="parch-title"><span>${esc(c.cnName)}</span><span class="parch-sub">张力：${getTensionTier(st.tension).label} · 存量：${getReserveTier(st.reserve).label}</span></div>
+          <div class="gear-cols">
+            <div>
+              <div class="parch-sub"><strong>自有装备</strong></div>
+              ${(st.ownGear || []).map((g) => `<div class="parch-sub">• ${esc(g.name)}（${esc(g.status)} / ${esc(g.holder)}）</div>`).join('')}
+            </div>
+            <div>
+              <div class="parch-sub"><strong>设施加装装备</strong></div>
+              ${(st.facilityGear || []).map((g) => `<div class="parch-sub">• ${esc(g.name)}（${esc(g.status)} / ${esc(g.holder)}）</div>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+    return `<div class="parch-title"><span>📦 全员装备台账（自有 / 设施加装）</span></div>${gearListHtml}`;
+  };
+
+  const draw = () => {
+    const tabBar = `
+      <div class="tab-bar">
+        <button type="button" class="tab-btn ${activeTab === 'dungeon' ? 'active' : ''}" data-panel-tab="dungeon">⛓ 地牢互动</button>
+        <button type="button" class="tab-btn ${activeTab === 'economy' ? 'active' : ''}" data-panel-tab="economy">💧 精华经济</button>
+        <button type="button" class="tab-btn ${activeTab === 'collection' ? 'active' : ''}" data-panel-tab="collection">🧪 采集与训练</button>
+        <button type="button" class="tab-btn ${activeTab === 'gear' ? 'active' : ''}" data-panel-tab="gear">📦 装备台账</button>
+      </div>
+    `;
+    const body = activeTab === 'dungeon'
+      ? renderDungeonTab()
+      : activeTab === 'economy'
+        ? renderEconomyTab()
+        : activeTab === 'collection'
+          ? renderLegacyCollectionTab()
+          : renderGearTab();
+
+    container.innerHTML = `${tabBar}${body}`;
+
+    container.querySelectorAll('[data-panel-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeTab = btn.dataset.panelTab;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-dung-npc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedNpcId = btn.dataset.dungNpc;
+        consumableTargetId = selectedNpcId;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('[data-dung-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!onDungeonAction) return;
+        const nonce = `${selectedNpcId}_${btn.dataset.dungAct}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const shouldClose = onDungeonAction(selectedNpcId, btn.dataset.dungAct, nonce);
+        if (!shouldClose) draw();
+      });
+    });
+
+    container.querySelector('#sel-cons-target')?.addEventListener('change', (e) => {
+      consumableTargetId = e.target.value;
+    });
+    container.querySelector('#btn-refine-1')?.addEventListener('click', () => {
+      onRefineEssence?.(1);
+      draw();
+    });
+    container.querySelector('#btn-export-10')?.addEventListener('click', () => {
+      onExportEssence?.(100);
+      draw();
+    });
+    container.querySelector('#btn-export-50')?.addEventListener('click', () => {
+      onExportEssence?.(500);
+      draw();
+    });
+    container.querySelectorAll('[data-cons]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onUseConsumable?.(btn.dataset.cons, consumableTargetId);
+        draw();
+      });
+    });
+    container.querySelectorAll('[data-upg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onBuyUpgrade?.(btn.dataset.upg);
+        draw();
+      });
+    });
+
+    container.querySelector('#btn-collect-jason')?.addEventListener('click', () => {
+      onRunSettlement('sample_collection', 'jason', 'gentle');
+    });
+    container.querySelector('#btn-collect-force')?.addEventListener('click', () => {
+      onRunSettlement('sample_collection', 'jason', 'coercive');
+    });
+    container.querySelector('#btn-leon-maint')?.addEventListener('click', () => {
+      onRunSettlement('leon_maintenance', 'leon', 'measured');
+    });
+    container.querySelector('#btn-jason-meal')?.addEventListener('click', () => {
+      onToggleGear('feed_jason');
+    });
+    container.querySelectorAll('[data-train-track]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (onRunTraining) {
+          onRunTraining(btn.dataset.trainTrack, btn.dataset.trainNpc, btn.dataset.strict);
+        }
+      });
+    });
+  };
+
+  draw();
+}
+
+export function renderDossierModal(container, state, data, portraits, { onJumpToNpc }) {
+  let selectedId = 'jason';
+
+  const draw = () => {
+    const tabs = data.characters.map((c) => `
+      <button type="button" class="tab-btn ${selectedId === c.id ? 'active' : ''}" data-char="${c.id}">
+        ${c.id === 'justin' ? '墨龙/Justin' : c.name.split(' ')[0]}
+      </button>
+    `).join('');
+
+    const ch = data.characters.find((c) => c.id === selectedId);
+    const st = state.npcs[selectedId];
+    const zone = data.zones.find((z) => z.id === st.zone);
+    const pKey = ch.id === 'justin' ? (state.currentPersona === 'justin' ? 'justin_surface' : 'justin_molong') : ch.id;
+
+    const stageMolong = getRelationshipStage(st.relMolong);
+    const stageJustin = getRelationshipStage(st.relJustin);
+    const phy = Math.round(st.physicalTraining ?? 50);
+    const disc = Math.round(st.disciplineTraining ?? 20);
+
+    const dualRelHtml = ch.id === 'justin'
+      ? `<p class="parch-sub">双面核心（30岁成年男性）：设施内为黑面具墨龙，天使林地上线为科技/IP 律师与天使林武道馆赞助人 Justin。全站绝不出现姓氏。</p>`
+      : `
+        <div class="stat-bar-row">
+          <span style="width:94px;">对墨龙（设施）</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${st.relMolong}%;background:${stageMolong.color}"></div></div>
+          <span>${stageMolong.name} (${st.relMolong})</span>
+        </div>
+        ${ch.id === 'jason' ? `
+          <div class="stat-bar-row">
+            <span style="width:94px;">对 Justin（地上）</span>
+            <div class="stat-track"><div class="stat-fill" style="width:${st.relJustin}%;background:${stageJustin.color}"></div></div>
+            <span>${stageJustin.name} (${st.relJustin})</span>
+          </div>
+          <div class="stat-bar-row">
+            <span style="width:94px;">串线疑心</span>
+            <div class="stat-track"><div class="stat-fill" style="width:${st.suspicion}%;background:#c7554f"></div></div>
+            <span>${state.flags.crossLineTriggered ? '已串线并轨' : `${st.suspicion}%`}</span>
+          </div>
+        ` : ''}
+        <div class="stat-bar-row">
+          <span style="width:94px;">真心情感线</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${st.affection}%;background:#d98c4a"></div></div>
+          <span>${st.affection}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:94px;">规训顺从线</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${st.obedience}%;background:#6b7699"></div></div>
+          <span>${st.obedience}</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:94px;">体能/异能训练</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${phy}%;background:#4e9a69"></div></div>
+          <span>${phy} (${getTrainingTier(phy)})</span>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:94px;">纪律规程训练</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${disc}%;background:#5c7ca8"></div></div>
+          <span>${disc} (${getTrainingTier(disc)})</span>
+        </div>
+      `;
+
+    const mems = [...(st.memories || [])].reverse().slice(0, 12);
+
+    container.innerHTML = `
+      <div class="tab-bar">${tabs}</div>
+      <div class="parch-box">
+        <div class="dossier-header">
+          <img class="pixel-portrait-lg" src="${portraits[pKey]?.neutral || ''}" alt="${esc(ch.name)}">
+          <div style="flex:1;min-width:0;">
+            <div class="parch-title">
+              <span>${esc(ch.cnName)}（${ch.age}岁·成年男性）</span>
+              ${ch.id !== 'justin' ? `<button type="button" class="pixel-btn pixel-btn-xs" id="btn-go-npc">去 ${esc(zone?.name || '')}</button>` : ''}
+            </div>
+            <div class="parch-sub">${esc(ch.role)} · ${ch.heightCm}cm / ${ch.weightKg}kg · ${esc(ch.origin)}</div>
+            <div class="parch-sub">当前位置：${esc(zone?.name || st.zone)}（${esc(st.activity)}）</div>
+            <div class="parch-sub">生理张力：${getTensionTier(st.tension).label} · 存量定性：${getReserveTier(st.reserve).label}</div>
+          </div>
+        </div>
+        ${dualRelHtml}
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>人物设定与弧光</span></div>
+        <p class="parch-text"><strong>外貌：</strong>${esc(ch.appearance)}</p>
+        <p class="parch-text"><strong>性格与语风：</strong>${esc(ch.personality)}｜${esc(ch.speechStyle)}</p>
+        <p class="parch-text"><strong>心结与弧光：</strong>${esc(ch.coreKnot)} → ${esc(ch.arc)}</p>
+        <p class="parch-sub"><strong>偏好：</strong>${esc((ch.likes || []).join('、'))} ｜ <strong>踩雷：</strong>${esc((ch.triggers || []).join('、'))}</p>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>🧠 记忆流（共 ${st.memories.length} 条）</span></div>
+        ${mems.map((m) => `<div class="memory-item"><strong>[Day ${m.day} ${esc(m.time)}]</strong> ${esc(m.text)}</div>`).join('') || '<p class="parch-sub">暂无记忆。</p>'}
+      </div>
+    `;
+
+    container.querySelectorAll('[data-char]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedId = btn.dataset.char;
+        draw();
+      });
+    });
+
+    container.querySelector('#btn-go-npc')?.addEventListener('click', () => {
+      onJumpToNpc(selectedId);
+    });
+  };
+
+  draw();
+}
+
+export function renderSettingsModal(container, state, { onSavedKey, onExportSave, onImportSave, onResetAll, onRunAwayTest, onEndDayNow }) {
+  const currentKey = getApiKey();
+  const currentModel = getModel();
+
+  container.innerHTML = `
+    <div class="parch-box">
+      <div class="parch-title"><span>🔑 DeepSeek 浏览器直连配置</span></div>
+      <p class="parch-sub">API Key 仅保存在本机浏览器的 localStorage，绝不写入仓库、代码或导出的存档 JSON。请求直接发往 https://api.deepseek.com/chat/completions（SSE 流式）。</p>
+      <div class="field-group">
+        <label for="inp-ds-key">DeepSeek API Key</label>
+        <input id="inp-ds-key" type="password" value="${esc(currentKey)}" placeholder="sk-..." autocomplete="off">
+      </div>
+      <div class="field-group">
+        <label for="inp-ds-model">模型名（默认 ${DEFAULT_MODEL}）</label>
+        <input id="inp-ds-model" type="text" value="${esc(currentModel)}" placeholder="${DEFAULT_MODEL}">
+      </div>
+      <div class="btn-row">
+        <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-ds">保存 Key 与模型</button>
+        <button type="button" class="pixel-btn" id="btn-toggle-key-vis">显示/隐藏</button>
+      </div>
+    </div>
+
+    <div class="parch-box">
+      <div class="parch-title"><span>💾 存档管理（IndexedDB + JSON 导入导出）</span></div>
+      <p class="parch-sub">当前进度：Day ${state.clock.day} · 资金 $${state.metrics.funds.toLocaleString()} · 暴露度 ${state.metrics.exposure}。导出的存档不含 API Key。</p>
+      <div class="btn-row">
+        <button type="button" class="pixel-btn" id="btn-export-json">导出存档 JSON</button>
+        <button type="button" class="pixel-btn" id="btn-import-json">导入存档 JSON</button>
+        <input id="file-import-json" type="file" accept="application/json,.json" class="hidden">
+        <button type="button" class="pixel-btn pixel-btn-danger" id="btn-reset-save">清空存档并重开</button>
+      </div>
+    </div>
+
+    <div class="parch-box">
+      <div class="parch-title"><span>⏩ 节拍与测试快捷操作</span></div>
+      <div class="btn-row">
+        <button type="button" class="pixel-btn" id="btn-end-day">结束本日并触发批量反思</button>
+        <button type="button" class="pixel-btn" id="btn-away-summary">生成「你不在时发生了什么」补叙</button>
+      </div>
+    </div>
+  `;
+
+  const keyInput = container.querySelector('#inp-ds-key');
+  const modelInput = container.querySelector('#inp-ds-model');
+
+  container.querySelector('#btn-toggle-key-vis').addEventListener('click', () => {
+    keyInput.type = keyInput.type === 'password' ? 'text' : 'password';
+  });
+
+  container.querySelector('#btn-save-ds').addEventListener('click', () => {
+    setApiKey(keyInput.value);
+    setModel(modelInput.value || DEFAULT_MODEL);
+    onSavedKey();
+  });
+
+  container.querySelector('#btn-export-json').addEventListener('click', () => {
+    const payload = exportSavePayload(state);
+    onExportSave(payload);
+  });
+
+  const fileInput = container.querySelector('#file-import-json');
+  container.querySelector('#btn-import-json').addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = validateImportedSave(JSON.parse(text));
+      onImportSave(parsed);
+    } catch (err) {
+      alert(`导入失败：${err.message}`);
+    }
+  });
+
+  container.querySelector('#btn-reset-save').addEventListener('click', () => {
+    if (confirm('确定清空当前浏览器存档并从 Day 1 重新开始吗？（API Key 会保留）')) {
+      onResetAll();
+    }
+  });
+
+  container.querySelector('#btn-end-day').addEventListener('click', () => onEndDayNow());
+  container.querySelector('#btn-away-summary').addEventListener('click', () => onRunAwayTest());
+}
+
+export function renderWelcomeModal(container, { onSaveAndEnter, onEnterWithoutKey }) {
+  container.innerHTML = `
+    <div class="parch-box">
+      <div class="parch-title"><span>🐉 欢迎来到《坐标不明》秘密设施 AI 小镇</span></div>
+      <p class="parch-text">
+        一座位于未知地点的无窗秘密设施里住着 9 名成年男性居民；另一端是天使林的日常街道与天使林武道馆。点地板移动 Justin，点居民即可开启流式对话，点底栏切换区域地图、监控加密信道与样本采集。
+      </p>
+      <p class="parch-sub">填入你自己的 DeepSeek API Key 即可浏览器直连对话（模型默认 <code>deepseek-flash</code>，Key 只存本机 localStorage，绝不上传其他服务器）。</p>
+      <div class="field-group">
+        <label for="welcome-ds-key">DeepSeek API Key</label>
+        <input id="welcome-ds-key" type="password" placeholder="sk-..." autocomplete="off">
+      </div>
+      <div class="btn-row">
+        <button type="button" class="pixel-btn pixel-btn-primary" id="btn-welcome-go">保存 Key 并进入小镇</button>
+        <button type="button" class="pixel-btn" id="btn-welcome-skip">先逛小镇（稍后填 Key）</button>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('#btn-welcome-go').addEventListener('click', () => {
+    const key = container.querySelector('#welcome-ds-key').value.trim();
+    if (key) setApiKey(key);
+    onSaveAndEnter(Boolean(key));
+  });
+  container.querySelector('#btn-welcome-skip').addEventListener('click', () => onEnterWithoutKey());
+}

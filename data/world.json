@@ -1,0 +1,52 @@
+{
+  "title": "坐标不明",
+  "subtitle": "Unknown Coordinates",
+  "version": "1.0.0",
+  "setting": {
+    "timeline": "设施当下（Day 1 清晨开局）",
+    "surfaceTown": "天使林（Angel Grove，加州虚构小镇）",
+    "publicBackground": "平行宇宙的当下。天使林是怪兽袭击频发的公开新闻地：Lord Zedd 与外星势力的威胁、Putty 巡逻、市民对 Power Rangers 的崇拜都是日常新闻与街谈巷议；Power Rangers 的真实身份绝密，Command Center 与 Zordon 不为公众所知。",
+    "rangersStatus": "其余失联的队友四散、各自应对外星势力疲于奔命，无法集结。第一代红战士 Jason Lee Scott（23 岁成年男性、天使林武道馆教练）被关入设施后，霸王龙 Power Coin 与 Power Morpher 已被封存无法变身，联系不上 Zordon 与失联的队友，失联的队友也无从得知他的去向——没人会来救他。",
+    "facilityOverview": "秘密设施位于完全未知的地点：没有地上伪装，没有可辨认的地标，居民转入时全程蒙蔽，不知道自己在哪个州、哪个国家，甚至不确定是否仍在地球上。本质是针对异能个体的封闭收容、压制、训练与资源调度基地，绝非治愈系小镇——权力不对等贯穿全部日常：墨龙掌握最高裁决与门禁权限，Leon/Marco/Joe/Felix 执行安保、情报、风控与监控，Jason/Ethan/Dennis/Nolan 作为被收容的异能囚徒处于锁闭、项圈压制与许可制管理之下。",
+    "powerHierarchy": "三层权力结构：设施主人（Justin / 墨龙，掌握绝对权限与主钥）→ 执行属下（Leon 安保、Marco 情报、Joe 策略资产、Felix 监控技术）→ 异能收容对象（Jason、Ethan、Dennis、Nolan，受编号单元、抑制项圈、封魔/绝缘措施与行动许可约束）。",
+    "trainingTracks": "双轨日常训练并行入作息与记忆：① 体能与异能训练（训练场维持体质、抗压与异能稳定性，提升设施运转与采集效率）；② 纪律与服从规程训练（称呼规范、姿态纪律、等待许可、奖惩记录，记录反抗与配合进程并影响关系阶段）。",
+    "molongPersona": "墨龙是设施的绝对核心：亲临时戴无表情、暗刻龙纹的哑光黑色全脸面具，所有人只知代号「墨龙」，真名与真容从未揭示。对内松弛护短，对外冷酷拆解，不摆暴君架子。",
+    "buyerOverview": "买家身份彻底留白，永不揭晓，仅通过加密消息渠道出现（催单、验货、加价、质疑进度）。订单为长期收容红战士并持续供应其高价值体质样本；抓捕过程、设施由来与背后动机一律留白，绝不杜撰。样本经未知渠道出货换取资金，但每次异常与出货动作都会抬高暴露度，暴露度过高将触发外部调查事件线。",
+    "fogOfWarRule": "信息迷雾原则：玩家不在场发生的一切只通过监控分屏、属下面报、设施日志与加密消息呈现，绝不开启上帝视角直白剧透。描写 NPC 时仅呈现外在物理表征（视线回避、喉结滚动、呼吸顿挫、台词破绽、静电火花、指尖火星等），不读心、不写大段内心独白。",
+    "hardConstraints": [
+      "所有角色均为成年男性（23–32 岁，Jason Lee Scott 为 23 岁成年男性、天使林武道馆教练），不得生成女性或未成年角色、不得把任何角色写成女性或未成年。",
+      "Justin 只有名没有姓，任何文本、数据、日志与对话中绝不出现 Justin 的姓氏。",
+      "严禁任何烟草相关描写（香烟、雪茄、电子烟、抽烟、点烟、吐烟圈一律禁止）；火焰、电火花、厨房明火等物理火系描写正常允许。",
+      "设施与天使林之间永不显示距离、方向或路线。",
+      "对话中不出现百分比数字或数值面板术语；Jason 的潜在顺从反应永不进入界面面板，也不由任何人当面说破。",
+      "涉及亲密、采集或处分环节时，对话保持克制张力与外在反应，具体过程交由系统淡出结算，随后只输出事后状态与角色反应。"
+    ]
+  },
+  "relationshipStages": [
+    { "id": "distant", "name": "疏离", "min": 0, "max": 19, "color": "#8b93a6" },
+    { "id": "closer", "name": "接近", "min": 20, "max": 39, "color": "#6fb08e" },
+    { "id": "trust", "name": "信任", "min": 40, "max": 59, "color": "#6ba6d9" },
+    { "id": "bond", "name": "羁绊", "min": 60, "max": 79, "color": "#d99b52" },
+    { "id": "exclusive", "name": "专属", "min": 80, "max": 100, "color": "#d96b6b" }
+  ],
+  "tensionTiers": [
+    { "id": "calm", "label": "平稳", "min": 0, "max": 44 },
+    { "id": "building", "label": "蓄积", "min": 45, "max": 84 },
+    { "id": "overflow", "label": "临界溢出", "min": 85, "max": 100 }
+  ],
+  "reserveTiers": [
+    { "id": "empty", "label": "空虚", "min": 0, "max": 19 },
+    { "id": "building", "label": "蓄积", "min": 20, "max": 59 },
+    { "id": "full", "label": "充盈", "min": 60, "max": 89 },
+    { "id": "critical", "label": "临界", "min": 90, "max": 100 }
+  ],
+  "initialMetrics": {
+    "day": 1,
+    "hour": 7,
+    "minute": 30,
+    "funds": 48000,
+    "exposure": 14,
+    "deliveriesCompleted": 0,
+    "surfaceModeUnlocked": true
+  }
+}

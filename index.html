@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="坐标不明">
+  <meta name="theme-color" content="#2a2018">
+  <meta name="description" content="《坐标不明》AI 小镇 — 2D 像素风秘密设施模拟与实时角色对话">
+  <title>坐标不明 · Unknown Coordinates</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <main id="game-root" aria-label="坐标不明 2D 像素小镇">
+    <!-- Full-viewport 2D pixel town canvas -->
+    <canvas id="town-canvas"></canvas>
+
+    <!-- Unified Safe-Area Top HUD Bar (guarantees zero clipping & clean gap on 390px screens) -->
+    <div id="hud-top-bar">
+      <!-- Top-Left HUD: Persona portrait, current zone & control mode -->
+      <header id="hud-top-left" class="wood-frame">
+        <div class="persona-badge">
+          <img id="hud-persona-portrait" class="pixel-portrait-sm" alt="当前身份头像">
+          <div class="persona-info">
+            <h1 id="hud-zone-name" class="zone-title">中庭</h1>
+            <div class="persona-sub-row">
+              <span id="hud-persona-tag" class="tag-pill tag-molong">墨龙</span>
+              <span id="hud-zone-layer" class="zone-sub">生活层·天光</span>
+            </div>
+          </div>
+        </div>
+        <div class="mode-controls">
+          <button id="btn-control-mode" type="button" class="pixel-btn pixel-btn-sm" title="切换操控或观察模式">操控中</button>
+          <button id="btn-dpad-toggle" type="button" class="pixel-btn pixel-btn-sm" title="显示或隐藏方向摇杆">摇杆</button>
+        </div>
+      </header>
+
+      <!-- Top-Right Stardew-style Clock, Date, Speed & Facility Status HUD -->
+      <aside id="hud-top-right" class="wood-frame">
+        <div class="clock-header">
+          <span id="hud-day-text">Day 1 · 周一</span>
+          <span id="hud-light-icon" class="light-icon" aria-hidden="true">☀</span>
+        </div>
+        <div class="clock-time-row">
+          <span id="hud-clock-time" class="clock-digits">07:30</span>
+          <div class="clock-btns">
+            <button id="btn-pause" type="button" class="pixel-btn pixel-btn-icon" aria-label="暂停或继续">⏸</button>
+            <button id="btn-speed" type="button" class="pixel-btn pixel-btn-icon" aria-label="切换时间倍率">1×</button>
+          </div>
+        </div>
+        <div class="metrics-strip">
+          <div class="metric-item" title="设施资金">
+            <span class="metric-k">资金</span>
+            <span id="hud-funds" class="metric-v">$48,000</span>
+          </div>
+          <div class="metric-item" id="hud-essence-row" title="能量精华储量">
+            <span class="metric-k">精华</span>
+            <span id="hud-essence" class="metric-v">60.0 ml</span>
+          </div>
+          <div class="metric-item" title="外部暴露度">
+            <span class="metric-k">暴露</span>
+            <div class="exposure-bar"><div id="hud-exposure-fill" class="exposure-fill"></div></div>
+            <span id="hud-exposure-num" class="metric-v">14</span>
+          </div>
+        </div>
+        <div id="hud-jason-status" class="jason-strip" title="Jason 定性状态"></div>
+      </aside>
+    </div>
+
+    <!-- Live toast banner for events / alerts -->
+    <div id="toast-container" aria-live="polite"></div>
+
+    <!-- Optional Touch D-Pad / Virtual Thumbstick (bottom-left) -->
+    <div id="touch-dpad" class="touch-dpad hidden" aria-label="移动方向键">
+      <button type="button" class="dpad-btn dpad-up" data-dir="up" aria-label="向上移动">▲</button>
+      <button type="button" class="dpad-btn dpad-left" data-dir="left" aria-label="向左移动">◀</button>
+      <button type="button" class="dpad-btn dpad-center" data-dir="interact" aria-label="交互">●</button>
+      <button type="button" class="dpad-btn dpad-right" data-dir="right" aria-label="向右移动">▶</button>
+      <button type="button" class="dpad-btn dpad-down" data-dir="down" aria-label="向下移动">▼</button>
+    </div>
+
+    <!-- Bottom Stardew-style Inventory / Quick-Action Hotbar -->
+    <nav id="hotbar" class="wood-frame hotbar" aria-label="小镇快捷栏">
+      <button type="button" class="hotbar-slot" data-action="map" id="slot-map">
+        <span class="slot-icon">🗺</span>
+        <span class="slot-label">地图</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="monitor" id="slot-monitor">
+        <span class="slot-icon">📡</span>
+        <span class="slot-label">监控</span>
+        <span id="badge-monitor" class="slot-badge hidden">0</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="collection" id="slot-collection">
+        <span class="slot-icon">🧪</span>
+        <span class="slot-label">地牢</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="dossier" id="slot-dossier">
+        <span class="slot-icon">📓</span>
+        <span class="slot-label">档案</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="domain" id="slot-domain">
+        <span class="slot-icon">🎭</span>
+        <span class="slot-label">身份</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="advance" id="slot-advance">
+        <span class="slot-icon">⏩</span>
+        <span class="slot-label">推进</span>
+      </button>
+      <button type="button" class="hotbar-slot" data-action="settings" id="slot-settings">
+        <span class="slot-icon">⚙</span>
+        <span class="slot-label">设置</span>
+      </button>
+    </nav>
+
+    <!-- Stardew-style Bottom Dialogue Box with Pixel Portrait -->
+    <section id="dialogue-sheet" class="dialogue-sheet hidden" aria-label="居民对话盒">
+      <div class="dialogue-frame wood-frame">
+        <div class="dialogue-top">
+          <div class="portrait-col">
+            <div class="portrait-box">
+              <img id="dlg-portrait" class="pixel-portrait-lg" alt="角色像素头像">
+            </div>
+            <div id="dlg-name" class="dlg-nameplate">Marco</div>
+            <div id="dlg-stage" class="dlg-stage-pill">信任</div>
+            <div id="dlg-mood" class="dlg-mood-tag">神情：平静</div>
+          </div>
+          <div class="dialogue-body">
+            <div class="dlg-meta-bar">
+              <span id="dlg-role" class="dlg-role">情报负责人</span>
+              <span id="dlg-tension" class="dlg-tension">张力: 平稳</span>
+              <div class="dlg-top-actions">
+                <button id="btn-dlg-dungeon" type="button" class="pixel-btn pixel-btn-xs" title="打开该角色地牢互动面板">地牢</button>
+                <button id="btn-dlg-fade" type="button" class="pixel-btn pixel-btn-xs" title="进入系统淡出结算">淡出结算</button>
+                <button id="btn-dlg-close" type="button" class="pixel-btn pixel-btn-xs pixel-btn-close" aria-label="关闭对话">✕</button>
+              </div>
+            </div>
+            <div id="dlg-messages" class="dlg-messages" role="log" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <div id="dlg-quick-prompts" class="dlg-quick-prompts"></div>
+
+        <form id="dlg-form" class="dlg-input-row">
+          <input id="dlg-input" type="text" autocomplete="off" placeholder="输入对话内容……" maxlength="300">
+          <button id="dlg-send" type="submit" class="pixel-btn pixel-btn-send">发送</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- General Modal Overlay (Zone Map, Surveillance/Buyer, Collection/Gear, Dossier, Settings, Welcome) -->
+    <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="modal-panel" class="wood-frame modal-panel">
+        <div class="modal-header">
+          <h2 id="modal-title" class="modal-title">面板</h2>
+          <button id="btn-modal-close" type="button" class="pixel-btn pixel-btn-xs pixel-btn-close" aria-label="关闭面板">✕</button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Cinematic Fade-to-Black Curtain for Settlements & Domain Transitions -->
+    <div id="fade-curtain" class="fade-curtain hidden" aria-live="assertive">
+      <div class="fade-card wood-frame">
+        <div id="fade-title" class="fade-title">系统结算 · 过程淡出</div>
+        <p id="fade-text" class="fade-text"></p>
+        <button id="btn-fade-continue" type="button" class="pixel-btn">继续</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

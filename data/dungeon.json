@@ -1,0 +1,554 @@
+{
+  "version": "1.0.0",
+  "economy": {
+    "unitName": "能量精华",
+    "unitSymbol": "ml",
+    "refinedUnitName": "高纯精华",
+    "refinedUnitSymbol": "高纯 ml",
+    "scalePerMl": 10,
+    "initialEssenceDeciml": 600,
+    "initialRefinedDeciml": 0,
+    "initialVesselCapacityDeciml": 5000,
+    "exportRateUsdPerMl": 320,
+    "refineInputDeciml": 1000,
+    "refineOutputDeciml": 100,
+    "passiveIntervalMin": 60,
+    "passiveMinDiscipline": 35,
+    "passiveBaseDecimlPerHour": 18,
+    "habituationFactor": 0.25,
+    "ledgerLimit": 120,
+    "overflowNote": "超出容器上限的精华按设施折损计入溢出损耗，升级储液容器可避免浪费。"
+  },
+  "sessionStates": {
+    "IDLE": { "label": "待命", "color": "#8b93a6", "desc": "未开启本轮规程，可执行点名整肃或常规观察。" },
+    "PREPARED": { "label": "就绪", "color": "#5d90b8", "desc": "已进入规程秩序，可执行项圈点检、束缚或轻度试探。" },
+    "ENGAGED": { "label": "受控", "color": "#c98b3e", "desc": "互动节奏已建立，张力与收尾结晶池稳步蓄积。" },
+    "PEAK": { "label": "临界高产", "color": "#d96b48", "desc": "处于高张力黄金窗口，精华产出显著倍增，须控压防过载。" },
+    "OVERLOAD": { "label": "过载锁定", "color": "#c4423d", "desc": "压力过高或体力见底，高强度动作已锁定，仅允许奖赏或安抚收尾。" },
+    "AFTERCARE": { "label": "安抚收尾", "color": "#5fa378", "desc": "正在执行解锁与结晶结算，转化本轮收获并稳固长期关系。" },
+    "RESTING": { "label": "休整冷却", "color": "#738294", "desc": "刚完成收尾并进入短时休整，体力与压力恢复速度提升。" }
+  },
+  "categories": {
+    "COMMAND": { "label": "指令与主导", "order": 1 },
+    "CONDITIONING": { "label": "规程与束缚", "order": 2 },
+    "STIMULATION": { "label": "感官与调度", "order": 3 },
+    "REWARD": { "label": "奖赏与稳压", "order": 4 },
+    "AFTERCARE": { "label": "安抚与收尾", "order": 5 }
+  },
+  "upgrades": [
+    {
+      "id": "vessel_expansion",
+      "name": "储液容器扩容",
+      "desc": "扩充地下储液槽上限（每级 +250.0 ml），防止高峰采集溢出损耗。",
+      "maxLevel": 6,
+      "baseRawCostDeciml": 800,
+      "rawCostStepDeciml": 650,
+      "refinedCostStartLevel": 4,
+      "baseRefinedCostDeciml": 40,
+      "refinedCostStepDeciml": 30,
+      "capacityBonusDeciml": 2500
+    },
+    {
+      "id": "station_restraint",
+      "name": "束缚与规程区",
+      "desc": "升级约束点检与纪律台架（每级全互动产率 +12%，压力累积 -8%）。",
+      "maxLevel": 5,
+      "baseRawCostDeciml": 900,
+      "rawCostStepDeciml": 700,
+      "refinedCostStartLevel": 3,
+      "baseRefinedCostDeciml": 50,
+      "refinedCostStepDeciml": 40,
+      "yieldBonusPerLevel": 0.12,
+      "stressReductionPerLevel": 0.08
+    },
+    {
+      "id": "station_sensory",
+      "name": "感官调控台",
+      "desc": "升级节奏与传感谐振设备（每级感官调度类产率 +20%，解锁高阶采集项）。",
+      "maxLevel": 5,
+      "baseRawCostDeciml": 1100,
+      "rawCostStepDeciml": 800,
+      "refinedCostStartLevel": 3,
+      "baseRefinedCostDeciml": 60,
+      "refinedCostStepDeciml": 50,
+      "stimulationBonusPerLevel": 0.2
+    },
+    {
+      "id": "station_aftercare",
+      "name": "恢复安抚室",
+      "desc": "升级恒温与舒缓设施（每级安抚结晶结算 +22%，体力自然恢复加快）。",
+      "maxLevel": 5,
+      "baseRawCostDeciml": 750,
+      "rawCostStepDeciml": 600,
+      "refinedCostStartLevel": 3,
+      "baseRefinedCostDeciml": 40,
+      "refinedCostStepDeciml": 35,
+      "aftercareBonusPerLevel": 0.22,
+      "staminaRecoveryPerLevel": 0.25
+    }
+  ],
+  "consumables": [
+    {
+      "id": "tonic_stamina",
+      "name": "活力补充剂",
+      "desc": "消耗 18.0 ml 能量精华调配恢复饮剂：目标体力 +35、压力 -10。",
+      "resource": "raw",
+      "costDeciml": 180,
+      "targetRequired": true,
+      "effects": { "staminaDelta": 35, "stressDelta": -10 }
+    },
+    {
+      "id": "tonic_calm",
+      "name": "舒缓镇静凝露",
+      "desc": "消耗 22.0 ml 能量精华调配舒缓剂：目标压力 -28 并解除过载锁定。",
+      "resource": "raw",
+      "costDeciml": 220,
+      "targetRequired": true,
+      "effects": { "staminaDelta": 10, "stressDelta": -28, "clearOverload": true }
+    },
+    {
+      "id": "shield_dampen",
+      "name": "外围信号降噪",
+      "desc": "消耗 5.0 高纯 ml 驱动屏蔽阵列：外部暴露度 -12。",
+      "resource": "refined",
+      "costDeciml": 50,
+      "targetRequired": false,
+      "effects": { "exposureDelta": -12 }
+    }
+  ],
+  "actions": [
+    {
+      "id": "cmd_roll_call",
+      "displayName": "点名与秩序整肃",
+      "category": "COMMAND",
+      "intensityTier": 1,
+      "habituationGroup": "command_basic",
+      "fadeSettlement": false,
+      "desc": "核对身份、明确本轮规程与权限边界，将目标带入就绪状态。",
+      "requirements": {
+        "allowedStates": ["IDLE", "RESTING", "PREPARED", "ENGAGED", "PEAK"],
+        "minStamina": 5,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 6, "essenceDeciml": 0, "cooldownMin": 10 },
+      "effects": {
+        "tensionDelta": 8,
+        "stressDelta": 4,
+        "disciplineDelta": 3,
+        "trustDelta": 1,
+        "affectionDelta": 0,
+        "obedienceDelta": 2,
+        "reserveDelta": -2,
+        "applyTags": [{ "tag": "IN_PROTOCOL", "label": "规程内", "durationMin": 180 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 28,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "目标按指令立正核对完本轮规程，空气里的秩序感骤然收紧。"
+    },
+    {
+      "id": "cmd_posture_drill",
+      "displayName": "姿态规程训诫",
+      "category": "COMMAND",
+      "intensityTier": 2,
+      "habituationGroup": "command_drill",
+      "fadeSettlement": false,
+      "desc": "规范称呼、视线与等待许可流程，强化服从惯性与轻微张力。",
+      "requirements": {
+        "allowedStates": ["PREPARED", "ENGAGED", "PEAK"],
+        "minStamina": 12,
+        "minDiscipline": 10,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 11, "essenceDeciml": 0, "cooldownMin": 15 },
+      "effects": {
+        "tensionDelta": 12,
+        "stressDelta": 9,
+        "disciplineDelta": 5,
+        "trustDelta": 0,
+        "affectionDelta": -1,
+        "obedienceDelta": 4,
+        "reserveDelta": -3,
+        "applyTags": [{ "tag": "DISCIPLINED_STANCE", "label": "姿态受控", "durationMin": 150 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 44,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "墨龙以简短指令纠正了称呼与站姿，目标下颌绷紧后依规照做。"
+    },
+    {
+      "id": "cond_collar_check",
+      "displayName": "项圈与锁具点检",
+      "category": "CONDITIONING",
+      "intensityTier": 1,
+      "habituationGroup": "conditioning_prep",
+      "fadeSettlement": false,
+      "desc": "检查抑制项圈贴合与传感读数，施加「已点检」增益标签以放大后续产出。",
+      "requirements": {
+        "allowedStates": ["PREPARED", "ENGAGED", "PEAK"],
+        "minStamina": 8,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 8, "essenceDeciml": 0, "cooldownMin": 20 },
+      "effects": {
+        "tensionDelta": 10,
+        "stressDelta": 5,
+        "disciplineDelta": 2,
+        "trustDelta": 1,
+        "affectionDelta": 0,
+        "obedienceDelta": 2,
+        "reserveDelta": -2,
+        "applyTags": [{ "tag": "COLLAR_CHECKED", "label": "锁具已检", "durationMin": 180 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 26,
+        "scalesWithTension": false,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "金属卡扣落回原位发出轻响，抑制项圈与传感读数已校准就绪。"
+    },
+    {
+      "id": "cond_restraint_lock",
+      "displayName": "限时拘束规程",
+      "category": "CONDITIONING",
+      "intensityTier": 2,
+      "habituationGroup": "conditioning_lock",
+      "fadeSettlement": true,
+      "desc": "启用束缚台限时锁定（过程淡出），施加「拘束」标签使后续感官收益 +25%。",
+      "requirements": {
+        "allowedStates": ["PREPARED", "ENGAGED", "PEAK"],
+        "minStamina": 14,
+        "minDiscipline": 18,
+        "minTrust": 12,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": { "id": "station_restraint", "minLevel": 1 }
+      },
+      "costs": { "stamina": 14, "essenceDeciml": 0, "cooldownMin": 30 },
+      "effects": {
+        "tensionDelta": 16,
+        "stressDelta": 11,
+        "disciplineDelta": 4,
+        "trustDelta": -1,
+        "affectionDelta": -1,
+        "obedienceDelta": 5,
+        "reserveDelta": -4,
+        "applyTags": [{ "tag": "RESTRAINED", "label": "限时拘束", "durationMin": 120 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 38,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "约束扣环按规程落锁，过程平稳淡出，目标呼吸转沉、动作彻底交由权限控制。"
+    },
+    {
+      "id": "cond_blindfold_focus",
+      "displayName": "感官遮蔽静默",
+      "category": "CONDITIONING",
+      "intensityTier": 3,
+      "habituationGroup": "conditioning_sensory",
+      "fadeSettlement": true,
+      "desc": "暂闭视觉通道令注意力高度内聚（过程淡出），施加「感官遮蔽」标签使后续产出 +35%。",
+      "requirements": {
+        "allowedStates": ["ENGAGED", "PEAK"],
+        "minStamina": 16,
+        "minDiscipline": 25,
+        "minTrust": 25,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": { "id": "station_sensory", "minLevel": 1 }
+      },
+      "costs": { "stamina": 14, "essenceDeciml": 0, "cooldownMin": 35 },
+      "effects": {
+        "tensionDelta": 20,
+        "stressDelta": 12,
+        "disciplineDelta": 4,
+        "trustDelta": 2,
+        "affectionDelta": 1,
+        "obedienceDelta": 3,
+        "reserveDelta": -5,
+        "applyTags": [{ "tag": "BLINDFOLDED", "label": "感官遮蔽", "durationMin": 90 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 50,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "遮光眼罩系稳后四周静下来，只剩刻意放慢的呼吸与细微衣料摩擦声。"
+    },
+    {
+      "id": "stim_pulse_t1",
+      "displayName": "轻度感官试探",
+      "category": "STIMULATION",
+      "intensityTier": 1,
+      "habituationGroup": "stim_light",
+      "fadeSettlement": false,
+      "desc": "基础节拍的克制试探，稳步拉升张力并提取首批能量精华。",
+      "requirements": {
+        "allowedStates": ["PREPARED", "ENGAGED", "PEAK"],
+        "minStamina": 10,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 11, "essenceDeciml": 0, "cooldownMin": 12 },
+      "effects": {
+        "tensionDelta": 16,
+        "stressDelta": 7,
+        "disciplineDelta": 1,
+        "trustDelta": 1,
+        "affectionDelta": 1,
+        "obedienceDelta": 1,
+        "reserveDelta": -8,
+        "applyTags": [{ "tag": "HEIGHTENED_SENSE", "label": "感官敏锐", "durationMin": 90 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 75,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "轻度试探按拍点收束，采集槽读数小幅跳升，目标指节微收后迅速调整了呼吸。"
+    },
+    {
+      "id": "stim_tension_t2",
+      "displayName": "节拍压迫与边缘控温",
+      "category": "STIMULATION",
+      "intensityTier": 2,
+      "habituationGroup": "stim_edge",
+      "fadeSettlement": true,
+      "desc": "把张力稳压在黄金区间反复蓄积（过程淡出），核心中阶精华产出。",
+      "requirements": {
+        "allowedStates": ["ENGAGED", "PEAK"],
+        "minStamina": 16,
+        "minDiscipline": 15,
+        "minTrust": 10,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 18, "essenceDeciml": 0, "cooldownMin": 20 },
+      "effects": {
+        "tensionDelta": 22,
+        "stressDelta": 13,
+        "disciplineDelta": 3,
+        "trustDelta": 0,
+        "affectionDelta": 0,
+        "obedienceDelta": 3,
+        "reserveDelta": -16,
+        "applyTags": [{ "tag": "EDGE_HELD", "label": "边缘控温", "durationMin": 75 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 145,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "墨龙掐准节奏在临界边缘收手，过程平稳淡出；储液管稳稳汇入高纯度基础精华。"
+    },
+    {
+      "id": "stim_overclock_t3",
+      "displayName": "高压极限调度",
+      "category": "STIMULATION",
+      "intensityTier": 3,
+      "habituationGroup": "stim_heavy",
+      "fadeSettlement": true,
+      "desc": "高强度压榨调度（过程淡出），收益高但压力与体力损耗剧烈，易触发过载。",
+      "requirements": {
+        "allowedStates": ["ENGAGED", "PEAK"],
+        "minStamina": 24,
+        "minDiscipline": 25,
+        "minTrust": 12,
+        "requiredTags": [],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 26, "essenceDeciml": 0, "cooldownMin": 30 },
+      "effects": {
+        "tensionDelta": 28,
+        "stressDelta": 24,
+        "disciplineDelta": 4,
+        "trustDelta": -3,
+        "affectionDelta": -3,
+        "obedienceDelta": 6,
+        "reserveDelta": -26,
+        "applyTags": [{ "tag": "STRAINED_PULSE", "label": "负荷偏高", "durationMin": 90 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 240,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "高压调度按计时强行切停，过程淡出结算；采集读数飙升，但目标显然需要及时稳压或安抚。"
+    },
+    {
+      "id": "stim_collar_sync_t4",
+      "displayName": "抑制项圈谐振采集",
+      "category": "STIMULATION",
+      "intensityTier": 4,
+      "habituationGroup": "stim_sync",
+      "fadeSettlement": true,
+      "desc": "联动拘束或感官遮蔽与调控台谐振的高阶提取（过程淡出），需感官调控台 Lv2 及高纪律。",
+      "requirements": {
+        "allowedStates": ["PEAK"],
+        "minStamina": 28,
+        "minDiscipline": 45,
+        "minTrust": 28,
+        "requiredTagsAny": ["RESTRAINED", "BLINDFOLDED"],
+        "forbiddenTags": ["OVERLOADED"],
+        "requiredStation": { "id": "station_sensory", "minLevel": 2 }
+      },
+      "costs": { "stamina": 28, "essenceDeciml": 0, "cooldownMin": 45 },
+      "effects": {
+        "tensionDelta": 18,
+        "stressDelta": 22,
+        "disciplineDelta": 6,
+        "trustDelta": -1,
+        "affectionDelta": 0,
+        "obedienceDelta": 5,
+        "reserveDelta": -34,
+        "applyTags": [{ "tag": "RESONANCE_PEAK", "label": "谐振余韵", "durationMin": 120 }],
+        "clearTags": []
+      },
+      "economy": {
+        "baseYieldDeciml": 390,
+        "scalesWithTension": true,
+        "contributesToAftercarePool": true
+      },
+      "aftermathNote": "项圈谐振在黄金窗口完成同步提取，过程由系统淡出；高密度能量精华直入主储液槽。"
+    },
+    {
+      "id": "reward_verbal_praise",
+      "displayName": "肯定指令与合规记功",
+      "category": "REWARD",
+      "intensityTier": 1,
+      "habituationGroup": "reward_basic",
+      "fadeSettlement": false,
+      "desc": "及时肯定合规表现、拉低压力并稳固黄金高产窗口。",
+      "requirements": {
+        "allowedStates": ["PREPARED", "ENGAGED", "PEAK", "OVERLOAD", "RESTING"],
+        "minStamina": 0,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": [],
+        "requiredStation": null
+      },
+      "costs": { "stamina": 0, "essenceDeciml": 0, "cooldownMin": 15 },
+      "effects": {
+        "tensionDelta": -6,
+        "stressDelta": -20,
+        "disciplineDelta": 1,
+        "trustDelta": 5,
+        "affectionDelta": 4,
+        "obedienceDelta": 0,
+        "reserveDelta": 0,
+        "applyTags": [{ "tag": "PRAISED", "label": "合规认可", "durationMin": 120 }],
+        "clearTags": ["OVERLOADED"]
+      },
+      "economy": {
+        "baseYieldDeciml": 0,
+        "scalesWithTension": false,
+        "contributesToAftercarePool": false
+      },
+      "aftermathNote": "墨龙给出明确肯定与记功，目标紧绷的肩线肉眼可见地松了下来。"
+    },
+    {
+      "id": "reward_ration_treat",
+      "displayName": "专属补给赏赐",
+      "category": "REWARD",
+      "intensityTier": 2,
+      "habituationGroup": "reward_treat",
+      "fadeSettlement": false,
+      "desc": "消耗 12.0 ml 精华调配特供补给（如双倍热餐/甜甜圈黑咖啡），大幅恢复体力并稳压增信。",
+      "requirements": {
+        "allowedStates": ["IDLE", "PREPARED", "ENGAGED", "PEAK", "OVERLOAD", "RESTING"],
+        "minStamina": 0,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": [],
+        "requiredStation": null
+      },
+      "costs": { "stamina": -32, "essenceDeciml": 120, "cooldownMin": 25 },
+      "effects": {
+        "tensionDelta": -8,
+        "stressDelta": -24,
+        "disciplineDelta": 1,
+        "trustDelta": 8,
+        "affectionDelta": 6,
+        "obedienceDelta": 0,
+        "reserveDelta": 10,
+        "applyTags": [{ "tag": "WELL_FED", "label": "补给充沛", "durationMin": 180 }],
+        "clearTags": ["OVERLOADED"]
+      },
+      "economy": {
+        "baseYieldDeciml": 0,
+        "scalesWithTension": false,
+        "contributesToAftercarePool": false
+      },
+      "aftermathNote": "定制补给送到眼前，目标愣了一拍后安静吃喝完，防备心明显下降。"
+    },
+    {
+      "id": "aftercare_decompress",
+      "displayName": "解锁安抚与结晶收尾",
+      "category": "AFTERCARE",
+      "intensityTier": 1,
+      "habituationGroup": "aftercare_basic",
+      "fadeSettlement": true,
+      "desc": "结束本轮地牢会话（过程淡出），解除临时拘束/过载，将本轮结晶池按信任与安抚室倍率结算为额外能量精华并固化成长。",
+      "requirements": {
+        "allowedStates": ["ENGAGED", "PEAK", "OVERLOAD"],
+        "minStamina": 0,
+        "minDiscipline": 0,
+        "minTrust": 0,
+        "requiredTags": [],
+        "forbiddenTags": [],
+        "requiredStation": null
+      },
+      "costs": { "stamina": -22, "essenceDeciml": 0, "cooldownMin": 10 },
+      "effects": {
+        "tensionDelta": -28,
+        "stressDelta": -36,
+        "disciplineDelta": 2,
+        "trustDelta": 6,
+        "affectionDelta": 5,
+        "obedienceDelta": 0,
+        "reserveDelta": 6,
+        "applyTags": [],
+        "clearTags": ["RESTRAINED", "BLINDFOLDED", "EDGE_HELD", "STRAINED_PULSE", "OVERLOADED", "IN_PROTOCOL", "DISCIPLINED_STANCE"]
+      },
+      "economy": {
+        "baseYieldDeciml": 0,
+        "scalesWithTension": false,
+        "contributesToAftercarePool": false,
+        "settleAftercarePool": true
+      },
+      "aftermathNote": "所有临时约束依次解开，温毛巾与饮水备妥，本轮结晶收获已完整入库。"
+    }
+  ]
+}
