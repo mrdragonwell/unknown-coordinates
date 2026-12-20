@@ -97,23 +97,38 @@ export function retrieveMemories(state, npcId, queryText = '', options = {}) {
 export function runFallbackDailyReflection(state) {
   const day = state.clock.day;
   const created = [];
+  const todayNpcInts = (state.npcInteractions || []).filter((it) => it.day === day);
   for (const [id, npc] of Object.entries(state.npcs)) {
     if (id === 'justin') continue;
     const todayChats = (state.chats[id] || []).filter((m) => m.day === day);
+    const peerInts = todayNpcInts.filter((it) => it.a === id || it.b === id);
+    if (todayChats.length === 0 && peerInts.length === 0) continue;
+
+    const parts = [];
+    let personaCtx = 'molong';
     if (todayChats.length > 0) {
       const lastUser = [...todayChats].reverse().find((m) => m.role === 'user');
       const lastNpc = [...todayChats].reverse().find((m) => m.role === 'assistant');
-      const snippet = lastUser ? `提到了「${lastUser.content.slice(0, 28)}」` : '有过简短交谈';
-      const reaction = lastNpc ? `，我的回应偏向「${lastNpc.content.slice(0, 28)}」` : '';
-      const mem = addMemory(state, id, {
-        day,
-        time: '23:55',
-        text: `第 ${day} 天总结：与${lastUser?.persona === 'justin' ? 'Justin' : '墨龙'}${snippet}${reaction}。`,
-        importance: 8,
-        personaContext: lastUser?.persona || 'molong'
-      });
-      if (mem) created.push({ npcId: id, mem });
+      personaCtx = lastUser?.persona || 'molong';
+      const snippet = lastUser ? `与${personaCtx === 'justin' ? 'Justin' : '墨龙'}谈及「${lastUser.content.slice(0, 22)}」` : '有过简短交谈';
+      const reaction = lastNpc ? `，回应偏向「${lastNpc.content.slice(0, 20)}」` : '';
+      parts.push(`${snippet}${reaction}`);
     }
+    if (peerInts.length > 0) {
+      const latest = peerInts[0];
+      const otherId = latest.a === id ? latest.b : latest.a;
+      const otherName = state.npcs[otherId]?.shortName || otherId;
+      parts.push(`另与${otherName}发生「${latest.label}」（${latest.relNote || '记入近况'}）`);
+    }
+    const mem = addMemory(state, id, {
+      day,
+      time: '23:55',
+      text: `第 ${day} 天总结：${parts.join('；')}。`,
+      importance: todayChats.length > 0 ? 8 : 7,
+      tags: ['每日反思', peerInts.length > 0 ? 'NPC互动' : '总结'],
+      personaContext: personaCtx
+    });
+    if (mem) created.push({ npcId: id, mem });
   }
   state.lastReflectionDay = day;
   return created;

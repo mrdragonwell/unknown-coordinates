@@ -12,10 +12,15 @@ import {
   mlToDeciml,
   tensionCurve,
   habituationDecay,
+  reserveYieldMultiplier,
+  computeReserveRefillRatePerHour,
   applyEssenceTransaction,
   refineEssence,
   exportEssenceForFunds,
-  purchaseDungeonUpgrade
+  purchaseDungeonUpgrade,
+  fulfillEssenceOrder,
+  spendEssenceSkill,
+  recordBacklogLoss
 } from '../js/sim/economy.js';
 import {
   ensureDungeonState,
@@ -23,8 +28,19 @@ import {
   executeDungeonAction,
   useDungeonConsumable
 } from '../js/sim/dungeon.js';
+import {
+  ensureAutonomyState,
+  getInteractionIntervalMin,
+  canCallAutonomyApi,
+  classifyInteractionPair,
+  findAutonomousInteractionPair,
+  generateFallbackInteraction,
+  applyInteractionOutcome,
+  getNpcRelation,
+  describeRelationTone
+} from '../js/sim/npc_autonomy.js';
 import { stepSimulation, advanceClockByMinutes, triggerNextBuyerEvent, resolveBuyerChoice } from '../js/sim/simulation.js';
-import { buildDialogueMessages } from '../js/llm/prompts.js';
+import { buildDialogueMessages, buildNpcInteractionMessages, buildDailyReflectionMessages } from '../js/llm/prompts.js';
 import { streamChatWithAutoDowngrade, isRefusalText, isRefusalHttpError, DEFAULT_MODEL, DEEPSEEK_ENDPOINT } from '../js/llm/deepseek.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -563,4 +579,267 @@ test('Dungeon Interaction State Machine: guards, nonce idempotency, PEAK, OVERLO
   assert.ok(state.economy.essenceDeciml > balBeforeTick);
   assert.equal(state.dungeon.sessions.jason.sessionState, 'IDLE');
 });
+
+test('NPC Autonomous Interaction Loop: controls, API budget, hierarchy, persona isolation, dual memory, relations, plan override & reflection', () => {
+  const data = loadData();
+  const state = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+
+  // Legacy migration preserves existing state fields
+  const legacy = JSON.parse(JSON.stringify(state));
+  legacy.metrics.funds = 77777;
+  delete legacy.autonomy;
+  delete legacy.npcRelations;
+  delete legacy.npcInteractions;
+  delete legacy.planOverrides;
+  ensureAutonomyState(legacy);
+  assert.equal(legacy.metrics.funds, 77777);
+  assert.equal(legacy.autonomy.frequency, 'medium');
+  assert.equal(legacy.autonomy.offscreenSummaryOnly, true);
+  assert.ok(legacy.npcRelations['ethan:jason']);
+
+  // Frequency intervals & off suppression
+  assert.equal(getInteractionIntervalMin('off'), Infinity);
+  assert.equal(getInteractionIntervalMin('low'), 120);
+  assert.equal(getInteractionIntervalMin('medium'), 75);
+  assert.equal(getInteractionIntervalMin('high'), 40);
+  state.autonomy.frequency = 'off';
+  assert.equal(findAutonomousInteractionPair(state, data), null);
+  state.autonomy.frequency = 'high';
+
+  // API budget & offscreen summary-only guards + daily counter reset
+  assert.equal(canCallAutonomyApi(state, true, false), false);
+  assert.equal(canCallAutonomyApi(state, false, true), false);
+  assert.equal(canCallAutonomyApi(state, true, true), true);
+  state.autonomy.apiCallsToday = state.autonomy.dailyApiLimit;
+  assert.equal(canCallAutonomyApi(state, true, true), false);
+  state.clock.day = 2;
+  ensureAutonomyState(state);
+  assert.equal(state.autonomy.apiCallsToday, 0);
+  state.clock.day = 1;
+  state.autonomy.apiCallsDay = 1;
+
+  // Hierarchy distinctions
+  assert.equal(classifyInteractionPair('joe', 'justin', 'facility_office').kind, 'joe_briefing');
+  assert.equal(classifyInteractionPair('leon', 'jason', 'containment').kind, 'roll_call_discipline');
+  assert.equal(classifyInteractionPair('marco', 'ethan', 'containment').kind, 'patrol_check');
+  assert.equal(classifyInteractionPair('felix', 'nolan', 'surveillance_room').kind, 'patrol_check');
+  assert.equal(classifyInteractionPair('jason', 'dennis', 'containment').kind, 'captive_probe');
+  assert.equal(classifyInteractionPair('ethan', 'nolan', 'living_quarters').kind, 'captive_bond_rival');
+
+  // Strict Justin/Molong isolation in prompt builder before Cross-Line
+  const jasonCard = data.characters.find((c) => c.id === 'jason');
+  const leonCard = data.characters.find((c) => c.id === 'leon');
+  const isoMsgs = buildNpcInteractionMessages({
+    charA: leonCard,
+    charB: jasonCard,
+    pair: { zoneName: '收容区', label: 'Leon 点名训诫' },
+    relTone: describeRelationTone(getNpcRelation(state, 'leon', 'jason')),
+    memsA: [],
+    memsB: [],
+    tensionLabelB: '偏高',
+    stressLabelB: '平稳',
+    discLabelB: '仍有抵触',
+    day: 1,
+    timeStr: '11:00',
+    crossLineMerged: false
+  });
+  assert.ok(isoMsgs[0].content.includes('禁止任何身份串线'));
+  assert.ok(isoMsgs[0].content.includes('关系定性'));
+
+  // Player-present roll_call_discipline interaction: stop/face, bubbles, dual memories, relations, reserve-backed essence, plan override
+  advanceClockByMinutes(state, data, 180); // Day 1 10:30 Jason awake
+  state.npcs.leon.zone = 'containment';
+  state.npcs.jason.zone = 'containment';
+  state.npcs.leon.sleeping = false;
+  state.npcs.jason.sleeping = false;
+  state.npcs.jason.tension = 72;
+  state.npcs.jason.reserve = 70;
+  state.activeZoneId = 'containment';
+
+  const relBefore = getNpcRelation(state, 'leon', 'jason').awe;
+  const resBefore = state.npcs.jason.reserve;
+  const essBefore = state.economy.essenceDeciml;
+  const pairPresent = {
+    zoneId: 'containment',
+    zoneName: '收容区',
+    zoneGroup: 'facility_containment',
+    a: 'leon',
+    b: 'jason',
+    kind: 'roll_call_discipline',
+    label: 'Leon 点名训诫',
+    playerPresent: true
+  };
+  const fb = generateFallbackInteraction(state, data, pairPresent);
+  const rec = applyInteractionOutcome(state, data, pairPresent, fb.lineA, fb.lineB, { usedApi: false, summary: fb.summary });
+  assert.ok(rec);
+  assert.equal(state.npcs.leon.moving, false);
+  assert.equal(state.npcs.jason.moving, false);
+  assert.ok(state.npcs.leon.interactionTimer > 0);
+  assert.ok(state.npcs.jason.chatBubble.length > 0);
+  assert.ok(getNpcRelation(state, 'leon', 'jason').awe > relBefore);
+  assert.ok(state.npcs.jason.memories.some((m) => m.tags.includes('NPC互动')));
+  assert.ok(state.npcs.leon.memories.some((m) => m.tags.includes('NPC互动')));
+  assert.ok(rec.essenceDeciml > 0);
+  assert.ok(state.economy.essenceDeciml > essBefore);
+  assert.ok(state.npcs.jason.reserve < resBefore);
+  assert.ok(state.economy.sourcesBreakdown['自主互动'] > 0);
+  assert.equal(state.planOverrides.jason?.zone, 'training_ground');
+  assert.ok(data.schedules.jason.length > 0); // original schedule untouched
+
+  // Offscreen interaction writes concise summary-only surveillance log
+  const pairOff = {
+    zoneId: 'living_quarters',
+    zoneName: '生活区',
+    zoneGroup: 'facility_containment',
+    a: 'ethan',
+    b: 'nolan',
+    kind: 'captive_bond_rival',
+    label: '囚犯互助/较劲',
+    playerPresent: false
+  };
+  const fbOff = generateFallbackInteraction(state, data, pairOff);
+  applyInteractionOutcome(state, data, pairOff, fbOff.lineA, fbOff.lineB, { usedApi: false, summary: fbOff.summary });
+  assert.ok(state.logs[0].text.startsWith('[不在场摘要]'));
+
+  // Daily reflection prompt & fallback consume npcInteractions
+  const refMsgs = buildDailyReflectionMessages(state, data.characters);
+  assert.ok(refMsgs && refMsgs[1].content.includes('NPC互动:'));
+  runFallbackDailyReflection(state);
+  assert.equal(state.lastReflectionDay, 1);
+  assert.ok(state.npcs.nolan.memories.some((m) => m.tags.includes('每日反思') && m.text.includes('Ethan')));
+});
+
+test('Rationalized Essence Economy: personalized refill, preview===deposit, over-extraction, backlog self-loss, sinks & Day 1-3 positive loop', () => {
+  const data = loadData();
+  const state = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+
+  // Personalized reserve refill rate
+  const jasonCard = data.characters.find((c) => c.id === 'jason');
+  const nolanCard = data.characters.find((c) => c.id === 'nolan');
+  const rateJason = computeReserveRefillRatePerHour(jasonCard, { ...state.npcs.jason, sleeping: false, hunger: 'ok' });
+  const rateNolan = computeReserveRefillRatePerHour(nolanCard, { ...state.npcs.nolan, sleeping: false, hunger: 'ok' });
+  const rateSleep = computeReserveRefillRatePerHour(jasonCard, { ...state.npcs.jason, sleeping: true, hunger: 'ok' });
+  const ratePen = computeReserveRefillRatePerHour(jasonCard, { ...state.npcs.jason, sleeping: false, hunger: 'ok', overExtractPenaltyMin: 180 });
+  assert.ok(rateJason > rateNolan);
+  assert.ok(rateSleep > rateJason);
+  assert.ok(ratePen < rateJason);
+
+  // Reserve multiplier curve
+  assert.ok(reserveYieldMultiplier(85) > reserveYieldMultiplier(50));
+  assert.ok(reserveYieldMultiplier(50) > reserveYieldMultiplier(30));
+  assert.ok(reserveYieldMultiplier(30) > reserveYieldMultiplier(10));
+
+  // Preview === actual deposit invariant
+  advanceClockByMinutes(state, data, 180); // Day 1 10:30 Jason awake
+  state.npcs.jason.reserve = 80;
+  state.npcs.jason.tension = 68;
+  state.npcs.jason.disciplineTraining = 50;
+  state.dungeon.sessions.jason.trust = 40;
+  const previewCmd = getAvailableDungeonActions(state, data, 'jason').find((x) => x.action.id === 'cmd_roll_call');
+  const execCmd = executeDungeonAction(state, data, { npcId: 'jason', actionId: 'cmd_roll_call', nonce: 'eq_1' });
+  assert.equal(execCmd.ok, true);
+  assert.equal(execCmd.yieldDeciml, previewCmd.estimatedYieldDeciml);
+
+  // Low-reserve over-extraction triggers diminished yield + 4h recovery penalty
+  advanceClockByMinutes(state, data, 30);
+  state.npcs.jason.reserve = 12;
+  const previewLow = getAvailableDungeonActions(state, data, 'jason').find((x) => x.action.id === 'stim_pulse_t1');
+  assert.equal(previewLow.isOverExtract, true);
+  const execLow = executeDungeonAction(state, data, { npcId: 'jason', actionId: 'stim_pulse_t1', nonce: 'eq_low' });
+  assert.equal(execLow.ok, true);
+  assert.equal(execLow.yieldDeciml, previewLow.estimatedYieldDeciml);
+  assert.ok(state.npcs.jason.overExtractPenaltyMin >= 200);
+
+  // sample_collection over-collection penalty
+  state.npcs.ethan.reserve = 18;
+  state.npcs.ethan.sleeping = false;
+  const ethanTrustBefore = state.dungeon.sessions.ethan.trust;
+  const overCol = runSystemSettlement(state, { type: 'sample_collection', npcId: 'ethan', mode: 'coercive', dungeonData: data.dungeon });
+  assert.equal(overCol.ok, true);
+  assert.ok(state.npcs.ethan.overExtractPenaltyMin >= 200);
+  assert.ok(state.dungeon.sessions.ethan.trust < ethanTrustBefore);
+
+  // Multi-channel yield: intimate_fade & both training tracks deposit ml and consume reserve
+  state.npcs.dennis.reserve = 70;
+  state.npcs.dennis.sleeping = false;
+  const balInt = state.economy.essenceDeciml;
+  const fadeRes = runSystemSettlement(state, { type: 'intimate_fade', npcId: 'dennis', mode: 'gentle', dungeonData: data.dungeon });
+  assert.equal(fadeRes.ok, true);
+  assert.ok(state.economy.essenceDeciml > balInt);
+  assert.ok(state.npcs.dennis.reserve < 70);
+  assert.ok(state.economy.sourcesBreakdown['亲密收尾'] > 0);
+
+  state.npcs.nolan.reserve = 60;
+  state.npcs.nolan.sleeping = false;
+  const balTrain = state.economy.essenceDeciml;
+  const tr1 = runTrainingSession(state, { track: 'physical', npcId: 'nolan', strictness: 'measured', dungeonData: data.dungeon });
+  const tr2 = runTrainingSession(state, { track: 'discipline', npcId: 'nolan', strictness: 'strict', dungeonData: data.dungeon });
+  assert.equal(tr1.ok, true);
+  assert.equal(tr2.ok, true);
+  assert.ok(state.economy.essenceDeciml > balTrain);
+  assert.ok(state.npcs.nolan.reserve < 60);
+  assert.ok(state.economy.sourcesBreakdown['训练采集'] > 0);
+
+  // Passive extraction consumes reserve & skips < 28
+  state.npcs.jason.reserve = 10;
+  state.npcs.ethan.reserve = 10;
+  state.npcs.dennis.reserve = 10;
+  state.npcs.nolan.reserve = 10;
+  const balSkip = state.economy.essenceDeciml;
+  const skipEvs = advanceClockByMinutes(state, data, 70);
+  assert.equal(skipEvs.some((e) => e.type === 'passive_essence'), false);
+  assert.equal(state.economy.essenceDeciml, balSkip);
+
+  // Backlog self-loss records loss ONLY (never deposits into essenceDeciml or totalEarnedDeciml)
+  const balLossBefore = state.economy.essenceDeciml;
+  const earnedLossBefore = state.economy.totalEarnedDeciml;
+  const bk = recordBacklogLoss(state, state.npcs.jason, 14, data.dungeon);
+  assert.ok(bk.lossDeciml > 0);
+  assert.equal(state.economy.essenceDeciml, balLossBefore);
+  assert.equal(state.economy.totalEarnedDeciml, earnedLossBefore);
+  assert.equal(state.economy.backlogLossDeciml, bk.lossDeciml);
+  assert.equal(state.economy.ledger[0].deltaDeciml, 0);
+  assert.equal(state.economy.ledger[0].source, '积压损耗');
+
+  // Sinks: buyer order fulfillment & facility skills
+  applyEssenceTransaction(state, { resource: 'raw', deltaDeciml: 1000, reason: 'seed', source: '测试注入', dungeonData: data.dungeon });
+  const fundsBeforeOrd = state.metrics.funds;
+  const ordRes = fulfillEssenceOrder(state, data.dungeon, 'order_coldchain_std');
+  assert.equal(ordRes.ok, true);
+  assert.ok(state.metrics.funds > fundsBeforeOrd);
+  assert.ok(state.economy.sinksBreakdown['订单交付'] > 0);
+
+  state.dungeon.sessions.jason.stress = 60;
+  const expBeforeSk = state.metrics.exposure;
+  const sk1 = spendEssenceSkill(state, data, 'skill_order_broadcast');
+  const sk2 = spendEssenceSkill(state, data, 'skill_trace_scrub');
+  assert.equal(sk1.ok, true);
+  assert.equal(sk2.ok, true);
+  assert.ok(state.dungeon.sessions.jason.stress < 60);
+  assert.ok(state.metrics.exposure < expBeforeSk);
+  assert.ok(state.economy.sinksBreakdown['技能消耗'] > 0);
+
+  // Day 1-3 positive economy loop WITHOUT sample_collection spam
+  const fresh = createInitialState(data.world, data.characters, data.zones, data.schedules, data.events, data.dungeon);
+  const startBal = fresh.economy.essenceDeciml;
+  for (let d = 1; d <= 3; d += 1) {
+    // Advance to daytime (10:30 on Day 1)
+    advanceClockByMinutes(fresh, data, 180);
+    // Light daily physical/discipline drill + light protocol/aftercare + 1 autonomous interaction
+    for (const id of ['jason', 'ethan', 'dennis', 'nolan']) {
+      if (fresh.npcs[id].reserve >= 20 && !fresh.npcs[id].sleeping && !fresh.npcs[id].sedated) {
+        runTrainingSession(fresh, { track: d % 2 === 0 ? 'discipline' : 'physical', npcId: id, strictness: 'measured', dungeonData: data.dungeon });
+      }
+    }
+    const pair = { zoneId: 'containment', zoneName: '收容区', zoneGroup: 'facility_containment', a: 'leon', b: 'jason', kind: 'roll_call_discipline', label: 'Leon 点名训诫', playerPresent: false };
+    const fb = generateFallbackInteraction(fresh, data, pair);
+    applyInteractionOutcome(fresh, data, pair, fb.lineA, fb.lineB, { usedApi: false, summary: fb.summary });
+    // Advance rest of day so reserves replenish naturally via meals & sleep
+    advanceClockByMinutes(fresh, data, 21 * 60);
+  }
+  assert.ok(fresh.economy.totalEarnedDeciml > 0);
+  assert.ok(fresh.economy.essenceDeciml > startBal);
+  assert.ok(Object.keys(fresh.economy.sourcesBreakdown).length >= 2);
+});
+
 

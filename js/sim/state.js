@@ -2,6 +2,7 @@
 
 import { createInitialEconomy } from './economy.js';
 import { createInitialDungeonState } from './dungeon.js';
+import { createInitialAutonomySettings, createInitialNpcRelations } from './npc_autonomy.js';
 
 export const SAVE_SCHEMA_VERSION = 2;
 
@@ -31,6 +32,7 @@ export function createInitialState(worldData, charactersData, zonesData, schedul
       activityIcon: slot?.icon || '•',
       chatBubble: '',
       chatBubbleTimer: 0,
+      interactionTimer: 0,
       // Dual-line relationship tracks (Justin surface vs Molong facility)
       relMolong: ch.initialRelMolong ?? 20,
       relJustin: ch.initialRelJustin ?? 0,
@@ -40,6 +42,9 @@ export function createInitialState(worldData, charactersData, zonesData, schedul
       // Physiology & Power Coin mechanics
       tension: ch.initialTension ?? 30,
       reserve: ch.initialReserve ?? 50,
+      focus: 85,
+      backlogHours: 0,
+      overExtractPenaltyMin: 0,
       sensitivityFloor: ch.initialSensitivityFloor ?? 10,
       sensitivityCurrent: ch.initialSensitivityFloor ?? 10,
       health: 100,
@@ -86,6 +91,10 @@ export function createInitialState(worldData, charactersData, zonesData, schedul
     },
     economy: createInitialEconomy(dungeonData),
     dungeon: createInitialDungeonState(npcs, dungeonData),
+    autonomy: createInitialAutonomySettings(),
+    npcRelations: createInitialNpcRelations(),
+    npcInteractions: [],
+    planOverrides: {},
     flags: {
       jasonAwakened: false,
       crossLineTriggered: false,

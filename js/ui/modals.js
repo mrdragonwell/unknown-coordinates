@@ -4,6 +4,7 @@ import { getRelationshipStage } from '../sim/relationships.js';
 import { getTensionTier, getReserveTier, getTrainingTier } from '../sim/settlement.js';
 import { ensureEconomyState, formatMl, getUpgradeCost, getEconomyConfig } from '../sim/economy.js';
 import { ensureDungeonState, getAvailableDungeonActions, getSessionStateMeta, getAbsoluteMinutes } from '../sim/dungeon.js';
+import { ensureAutonomyState, describeRelationTone, pairKey } from '../sim/npc_autonomy.js';
 import { exportSavePayload, validateImportedSave } from '../sim/state.js';
 import { getApiKey, setApiKey, getModel, setModel, DEFAULT_MODEL } from '../llm/deepseek.js';
 
@@ -82,7 +83,9 @@ export function renderCollectionModal(container, state, data, {
   onRefineEssence,
   onExportEssence,
   onBuyUpgrade,
-  onUseConsumable
+  onUseConsumable,
+  onFulfillOrder,
+  onUseSkill
 }) {
   const dungeonData = data.dungeon;
   let activeTab = initialTab;
@@ -114,6 +117,14 @@ export function renderCollectionModal(container, state, data, {
       }).join('')
       : '<span class="parch-sub">无活跃临时标签</span>';
 
+    const statusNotices = [];
+    if ((npc.overExtractPenaltyMin || 0) > 0) {
+      statusNotices.push(`<span class="tag-chip overload">恢复放缓 · ${Math.ceil(npc.overExtractPenaltyMin)}m</span>`);
+    }
+    if ((npc.reserve ?? 0) >= 90) {
+      statusNotices.push(`<span class="tag-chip overload">积压预警 · 压力↑</span>`);
+    }
+
     const categories = Object.entries(dungeonData?.categories || {})
       .sort((a, b) => (a[1].order || 99) - (b[1].order || 99));
 
@@ -125,6 +136,18 @@ export function renderCollectionModal(container, state, data, {
         const yieldBadge = a.economy?.settleAftercarePool
           ? (item.aftercarePreviewDeciml > 0 ? `结晶收尾约 +${formatMl(item.aftercarePreviewDeciml)}` : '结束会话并解除临时约束')
           : (item.estimatedYieldDeciml > 0 ? `预估 +${formatMl(item.estimatedYieldDeciml)}` : '无直接精华产出');
+        const bd = item.yieldBreakdown;
+        const bdParts = [];
+        if (bd && bd.baseDeciml > 0) {
+          bdParts.push(`基${formatMl(bd.baseDeciml, { withUnit: false })}`);
+          if (bd.tensionMult !== 1) bdParts.push(`张×${bd.tensionMult}`);
+          if (bd.reserveMult !== 1) bdParts.push(`储×${bd.reserveMult}`);
+          if (bd.discMult !== 1) bdParts.push(`纪×${bd.discMult}`);
+          if (bd.habMult !== 1) bdParts.push(`惯×${bd.habMult}`);
+          if (bd.tagMult !== 1) bdParts.push(`签×${bd.tagMult}`);
+          if (bd.facilityMult !== 1) bdParts.push(`设×${bd.facilityMult}`);
+          if (bd.targetMult !== 1) bdParts.push(`体×${bd.targetMult}`);
+        }
         const costParts = [];
         if ((a.costs?.stamina || 0) > 0) costParts.push(`体力-${a.costs.stamina}`);
         else if ((a.costs?.stamina || 0) < 0) costParts.push(`体力+${Math.abs(a.costs.stamina)}`);
@@ -147,6 +170,7 @@ export function renderCollectionModal(container, state, data, {
               <span>${esc(costParts.join(' · '))}</span>
               ${a.fadeSettlement ? '<span>· 淡出结算</span>' : ''}
             </div>
+            ${bdParts.length > 0 ? `<div class="parch-sub" style="font-size:10px;opacity:0.86;">构成：${esc(bdParts.join(' · '))}${item.isOverExtract && a.category === 'STIMULATION' ? ' · <span style="color:#a3312d;">⚠ 储备见底，强采衰减</span>' : ''}</div>` : ''}
             ${!item.enabled ? `<div class="action-lock">🔒 ${esc(item.lockReasons.join('；'))}</div>` : ''}
           </div>
         `;
@@ -165,6 +189,8 @@ export function renderCollectionModal(container, state, data, {
     const trustPct = Math.round(session.trust);
     const discPct = Math.round(npc.disciplineTraining ?? 20);
     const tensionPct = Math.round(npc.tension ?? 30);
+    const reservePct = Math.round(npc.reserve ?? 50);
+    const focusPct = Math.round(npc.focus ?? 85);
 
     return `
       <div class="char-tab-grid">${charTabs}</div>
@@ -177,6 +203,11 @@ export function renderCollectionModal(container, state, data, {
         <div class="kpi-grid">
           <div class="kpi-cell">能量精华储量<strong>${formatMl(econ.essenceDeciml)} / ${formatMl(econ.vesselCapacityDeciml)}</strong></div>
           <div class="kpi-cell">本轮安抚结晶池<strong>${formatMl(session.aftercarePoolDeciml)}</strong></div>
+        </div>
+        <div class="stat-bar-row">
+          <span style="width:44px;">储备</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${reservePct}%;background:${reservePct >= 90 ? '#c4423d' : reservePct >= 60 ? '#d99b38' : reservePct < 20 ? '#8a93a6' : '#58a8c7'}"></div></div>
+          <span style="width:30px;text-align:right;">${reservePct}</span>
         </div>
         <div class="stat-bar-row">
           <span style="width:44px;">体力</span>
@@ -194,6 +225,11 @@ export function renderCollectionModal(container, state, data, {
           <span style="width:30px;text-align:right;">${stressPct}</span>
         </div>
         <div class="stat-bar-row">
+          <span style="width:44px;">专注</span>
+          <div class="stat-track"><div class="stat-fill" style="width:${focusPct}%;background:${focusPct <= 40 ? '#c4423d' : '#5d9c82'}"></div></div>
+          <span style="width:30px;text-align:right;">${focusPct}</span>
+        </div>
+        <div class="stat-bar-row">
           <span style="width:44px;">信任</span>
           <div class="stat-track"><div class="stat-fill" style="width:${trustPct}%;background:#6ba6d9"></div></div>
           <span style="width:30px;text-align:right;">${trustPct}</span>
@@ -203,7 +239,7 @@ export function renderCollectionModal(container, state, data, {
           <div class="stat-track"><div class="stat-fill" style="width:${discPct}%;background:#6b7699"></div></div>
           <span style="width:30px;text-align:right;">${discPct}</span>
         </div>
-        <div class="tag-chip-row">${tagsHtml}</div>
+        <div class="tag-chip-row">${tagsHtml}${statusNotices.join('')}</div>
       </div>
       ${groupsHtml}
     `;
@@ -217,6 +253,50 @@ export function renderCollectionModal(container, state, data, {
     const targetOptions = nonPlayerChars.map((c) => `
       <option value="${c.id}" ${consumableTargetId === c.id ? 'selected' : ''}>${esc(c.name)}</option>
     `).join('');
+
+    const sourceEntries = Object.entries(econ.sourcesBreakdown || {})
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const sourcesHtml = sourceEntries.length > 0
+      ? sourceEntries.map(([k, v]) => `<div class="ledger-row"><span>${esc(k)}</span><span class="led-pos">+${formatMl(v)}</span></div>`).join('')
+      : '<p class="parch-sub">暂无来源记录。</p>';
+
+    const sinkEntries = Object.entries(econ.sinksBreakdown || {})
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const sinksHtml = sinkEntries.length > 0
+      ? sinkEntries.map(([k, v]) => `<div class="ledger-row"><span>${esc(k)}</span><span class="led-neg">-${formatMl(v)}</span></div>`).join('')
+      : '<p class="parch-sub">暂无支出记录。</p>';
+
+    const ordersHtml = (dungeonData?.orders || []).map((ord) => {
+      const unit = ord.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
+      const bal = ord.resource === 'refined' ? econ.refinedDeciml : econ.essenceDeciml;
+      const canDo = bal >= ord.costDeciml;
+      return `
+        <div class="action-card ${canDo ? '' : 'locked'}">
+          <div class="action-card-top">
+            <strong>${esc(ord.name)}</strong>
+            <button type="button" class="pixel-btn pixel-btn-xs pixel-btn-primary" data-order="${esc(ord.id)}" ${canDo ? '' : 'disabled'}>交付 ${formatMl(ord.costDeciml, { unit })}</button>
+          </div>
+          <div class="parch-sub">${esc(ord.desc)}</div>
+        </div>
+      `;
+    }).join('');
+
+    const skillsHtml = (dungeonData?.skills || []).map((sk) => {
+      const unit = sk.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
+      const bal = sk.resource === 'refined' ? econ.refinedDeciml : econ.essenceDeciml;
+      const canDo = bal >= sk.costDeciml;
+      return `
+        <div class="action-card ${canDo ? '' : 'locked'}">
+          <div class="action-card-top">
+            <strong>${esc(sk.name)}</strong>
+            <button type="button" class="pixel-btn pixel-btn-xs" data-skill="${esc(sk.id)}" ${canDo ? '' : 'disabled'}>耗用 ${formatMl(sk.costDeciml, { unit })}</button>
+          </div>
+          <div class="parch-sub">${esc(sk.desc)}</div>
+        </div>
+      `;
+    }).join('');
 
     const consumablesHtml = (dungeonData?.consumables || []).map((cons) => {
       const unit = cons.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
@@ -254,12 +334,15 @@ export function renderCollectionModal(container, state, data, {
 
     const ledgerHtml = (econ.ledger || []).slice(0, 20).map((entry) => {
       const unit = entry.resource === 'refined' ? cfg.refinedUnitSymbol : cfg.unitSymbol;
+      const isBacklogLoss = entry.source === '积压损耗';
       const pos = entry.deltaDeciml >= 0;
-      const sign = pos ? '+' : '';
+      const amtText = isBacklogLoss
+        ? `损 ${formatMl(entry.overflowLossDeciml || 0, { unit })}`
+        : `${pos ? '+' : ''}${formatMl(entry.deltaDeciml, { unit })}`;
       return `
         <div class="ledger-row">
-          <span><strong>[D${entry.day} ${esc(entry.time)}]</strong> ${esc(entry.reason)}${entry.overflowLossDeciml > 0 ? ` <em style="color:#9e2d28;">(溢损 ${formatMl(entry.overflowLossDeciml)})</em>` : ''}</span>
-          <span class="${pos ? 'led-pos' : 'led-neg'}">${sign}${formatMl(entry.deltaDeciml, { unit })}</span>
+          <span><strong>[D${entry.day} ${esc(entry.time)}]</strong> ${esc(entry.reason)}${!isBacklogLoss && entry.overflowLossDeciml > 0 ? ` <em style="color:#9e2d28;">(溢损 ${formatMl(entry.overflowLossDeciml)})</em>` : ''}</span>
+          <span class="${isBacklogLoss ? 'led-neg' : pos ? 'led-pos' : 'led-neg'}">${amtText}</span>
         </div>
       `;
     }).join('');
@@ -272,16 +355,35 @@ export function renderCollectionModal(container, state, data, {
         </div>
         <div class="essence-tank-track"><div class="essence-tank-fill" style="width:${capPct}%"></div></div>
         <div class="kpi-grid">
-          <div class="kpi-cell">基础精华储量<strong>${formatMl(econ.essenceDeciml)} / ${formatMl(econ.vesselCapacityDeciml)}</strong></div>
+          <div class="kpi-cell">基础精华储量<strong>${formatMl(econ.essenceDeciml, { withUnit: false })} / ${formatMl(econ.vesselCapacityDeciml)}</strong></div>
           <div class="kpi-cell">高纯精华（浓缩）<strong>${formatMl(econ.refinedDeciml, { unit: cfg.refinedUnitSymbol })}</strong></div>
           <div class="kpi-cell">累计产出 / 消耗<strong>${formatMl(econ.totalEarnedDeciml)} / ${formatMl(econ.totalSpentDeciml)}</strong></div>
-          <div class="kpi-cell">溢出折损 / 资金<strong>${formatMl(econ.overflowLossDeciml)} / $${state.metrics.funds.toLocaleString()}</strong></div>
+          <div class="kpi-cell">溢损 / 积压损耗<strong>${formatMl(econ.overflowLossDeciml)} / ${formatMl(econ.backlogLossDeciml || 0)}</strong></div>
         </div>
         <div class="btn-row">
           <button type="button" class="pixel-btn pixel-btn-xs" id="btn-refine-1" ${econ.essenceDeciml >= cfg.refineInputDeciml ? '' : 'disabled'}>提纯 1 批（100.0 → 10.0 高纯 ml）</button>
           <button type="button" class="pixel-btn pixel-btn-xs" id="btn-export-10" ${econ.essenceDeciml >= 100 ? '' : 'disabled'}>冷链变现 10.0 ml（+$${(10 * cfg.exportRateUsdPerMl).toLocaleString()}）</button>
           <button type="button" class="pixel-btn pixel-btn-xs" id="btn-export-50" ${econ.essenceDeciml >= 500 ? '' : 'disabled'}>冷链变现 50.0 ml（+$${(50 * cfg.exportRateUsdPerMl).toLocaleString()}）</button>
         </div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>📊 来源构成 / 去向汇总（积累→释放→恢复）</span></div>
+        <div class="gear-cols">
+          <div>
+            <div class="parch-sub"><strong>入账来源</strong></div>
+            ${sourcesHtml}
+          </div>
+          <div>
+            <div class="parch-sub"><strong>消耗去向</strong></div>
+            ${sinksHtml}
+          </div>
+        </div>
+      </div>
+
+      <div class="parch-box">
+        <div class="parch-title"><span>📦 买家订单与设施技能（ml 去向）</span></div>
+        <div class="btn-stack">${ordersHtml}${skillsHtml}</div>
       </div>
 
       <div class="parch-box">
@@ -454,6 +556,18 @@ export function renderCollectionModal(container, state, data, {
         draw();
       });
     });
+    container.querySelectorAll('[data-order]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onFulfillOrder?.(btn.dataset.order);
+        draw();
+      });
+    });
+    container.querySelectorAll('[data-skill]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        onUseSkill?.(btn.dataset.skill);
+        draw();
+      });
+    });
 
     container.querySelector('#btn-collect-jason')?.addEventListener('click', () => {
       onRunSettlement('sample_collection', 'jason', 'gentle');
@@ -570,6 +684,19 @@ export function renderDossierModal(container, state, data, portraits, { onJumpTo
       </div>
 
       <div class="parch-box">
+        <div class="parch-title"><span>🤝 同伴关系（信任 / 亲近 / 敬畏 / 敌意）</span></div>
+        <div class="btn-stack">
+          ${data.characters.filter((o) => o.id !== ch.id && o.id !== 'justin').map((o) => {
+            ensureAutonomyState(state);
+            const r = state.npcRelations?.[pairKey(ch.id, o.id)];
+            if (!r) return '';
+            const tone = describeRelationTone(r);
+            return `<div class="ledger-row"><span><strong>${esc(o.id === 'leon' ? 'Leon' : o.name.split(' ')[0])}</strong> · ${esc(tone)}</span><span class="parch-sub">${r.trust}/${r.closeness}/${r.awe}/${r.hostility}</span></div>`;
+          }).join('') || '<p class="parch-sub">暂无同伴记录。</p>'}
+        </div>
+      </div>
+
+      <div class="parch-box">
         <div class="parch-title"><span>🧠 记忆流（共 ${st.memories.length} 条）</span></div>
         ${mems.map((m) => `<div class="memory-item"><strong>[Day ${m.day} ${esc(m.time)}]</strong> ${esc(m.text)}</div>`).join('') || '<p class="parch-sub">暂无记忆。</p>'}
       </div>
@@ -590,11 +717,41 @@ export function renderDossierModal(container, state, data, portraits, { onJumpTo
   draw();
 }
 
-export function renderSettingsModal(container, state, { onSavedKey, onExportSave, onImportSave, onResetAll, onRunAwayTest, onEndDayNow }) {
+export function renderSettingsModal(container, state, { onSavedKey, onSaveAutonomy, onExportSave, onImportSave, onResetAll, onRunAwayTest, onEndDayNow }) {
   const currentKey = getApiKey();
   const currentModel = getModel();
+  const auto = ensureAutonomyState(state);
 
   container.innerHTML = `
+    <div class="parch-box">
+      <div class="parch-title"><span>🤖 NPC 自主互动与 API 成本控制</span></div>
+      <p class="parch-sub">参考 Generative Agents 闭环（感知→对话→记忆→关系→计划调整→每日反思）。无 Key、达上限或失败时自动用本地分层模板兜底，绝不卡死。</p>
+      <div class="field-group">
+        <label for="sel-auto-freq">自主互动频率</label>
+        <select id="sel-auto-freq" style="width:100%;padding:6px;border:2px solid #2b180d;border-radius:4px;background:#fffdf6;font-size:13px;">
+          <option value="off" ${auto.frequency === 'off' ? 'selected' : ''}>关闭（暂停 NPC 自主碰面）</option>
+          <option value="low" ${auto.frequency === 'low' ? 'selected' : ''}>低（约每 120 游戏分钟 1 次）</option>
+          <option value="medium" ${auto.frequency === 'medium' ? 'selected' : ''}>中（约每 75 游戏分钟 1 次，推荐）</option>
+          <option value="high" ${auto.frequency === 'high' ? 'selected' : ''}>高（约每 40 游戏分钟 1 次）</option>
+        </select>
+      </div>
+      <div class="field-group">
+        <label for="inp-auto-limit">每日 API 调用上限（今日已用 ${auto.apiCallsToday} / ${auto.dailyApiLimit} 次）</label>
+        <input id="inp-auto-limit" type="number" min="0" max="60" value="${auto.dailyApiLimit}">
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:6px 0 8px;cursor:pointer;">
+        <input id="chk-auto-offscreen" type="checkbox" ${auto.offscreenSummaryOnly ? 'checked' : ''}>
+        <span>玩家不在场时仅做本地摘要（不调 API，节省 Token）</span>
+      </label>
+      <div class="kpi-grid" style="margin-bottom:8px;">
+        <div class="kpi-cell">累计互动 / 本地兜底<strong>${auto.totalInteractions} / ${auto.fallbackCount} 次</strong></div>
+        <div class="kpi-cell">最近记录<strong>${esc(auto.lastInteractionSummary || '暂无')}</strong></div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="pixel-btn pixel-btn-primary" id="btn-save-autonomy">保存自主互动设置</button>
+      </div>
+    </div>
+
     <div class="parch-box">
       <div class="parch-title"><span>🔑 DeepSeek 浏览器直连配置</span></div>
       <p class="parch-sub">API Key 仅保存在本机浏览器的 localStorage，绝不写入仓库、代码或导出的存档 JSON。请求直接发往 https://api.deepseek.com/chat/completions（SSE 流式）。</p>
@@ -634,6 +791,17 @@ export function renderSettingsModal(container, state, { onSavedKey, onExportSave
 
   const keyInput = container.querySelector('#inp-ds-key');
   const modelInput = container.querySelector('#inp-ds-model');
+
+  container.querySelector('#btn-save-autonomy').addEventListener('click', () => {
+    const frequency = container.querySelector('#sel-auto-freq').value;
+    const rawLimit = Number(container.querySelector('#inp-auto-limit').value);
+    const dailyApiLimit = Number.isFinite(rawLimit) ? Math.max(0, Math.min(60, Math.round(rawLimit))) : 12;
+    const offscreenSummaryOnly = container.querySelector('#chk-auto-offscreen').checked;
+    auto.frequency = frequency;
+    auto.dailyApiLimit = dailyApiLimit;
+    auto.offscreenSummaryOnly = offscreenSummaryOnly;
+    onSaveAutonomy?.({ frequency, dailyApiLimit, offscreenSummaryOnly });
+  });
 
   container.querySelector('#btn-toggle-key-vis').addEventListener('click', () => {
     keyInput.type = keyInput.type === 'password' ? 'text' : 'password';

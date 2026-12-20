@@ -16,9 +16,55 @@
     "passiveMinDiscipline": 35,
     "passiveBaseDecimlPerHour": 18,
     "habituationFactor": 0.25,
+    "backlogThreshold": 90,
+    "backlogDecayReserve": 96,
+    "backlogDecayHours": 6,
+    "backlogDecayAmount": 14,
+    "overExtractReserve": 20,
+    "overExtractPenaltyMin": 240,
     "ledgerLimit": 120,
     "overflowNote": "超出容器上限的精华按设施折损计入溢出损耗，升级储液容器可避免浪费。"
   },
+  "orders": [
+    {
+      "id": "order_coldchain_std",
+      "name": "常规冷链订单交付",
+      "desc": "交付 45.0 ml 能量精华至匿名渠道，回款 $16,800 并微降暴露度（规避催单风险）。",
+      "resource": "raw",
+      "costDeciml": 450,
+      "fundsReward": 16800,
+      "exposureDelta": -2
+    },
+    {
+      "id": "order_pure_priority",
+      "name": "加急高纯样本订单",
+      "desc": "交付 8.0 高纯 ml 浓缩精华至高阶买家，回款 $34,000，暴露度 +3。",
+      "resource": "refined",
+      "costDeciml": 80,
+      "fundsReward": 34000,
+      "exposureDelta": 3
+    }
+  ],
+  "skills": [
+    {
+      "id": "skill_order_broadcast",
+      "name": "秩序广播 · 全层稳压",
+      "displayName": "秩序广播稳压",
+      "desc": "消耗 15.0 ml 能量精华驱动收容层恒温与音频稳压：全体囚徒压力 -10、专注 +12。",
+      "resource": "raw",
+      "costDeciml": 150,
+      "effects": { "stressDelta": -10, "focusDelta": 12 }
+    },
+    {
+      "id": "skill_trace_scrub",
+      "name": "信道洗痕 · 降噪屏蔽",
+      "displayName": "信道洗痕降噪",
+      "desc": "消耗 25.0 ml 能量精华维持屏蔽阵列短时过载：外部暴露度 -6。",
+      "resource": "raw",
+      "costDeciml": 250,
+      "effects": { "exposureDelta": -6 }
+    }
+  ],
   "sessionStates": {
     "IDLE": { "label": "待命", "color": "#8b93a6", "desc": "未开启本轮规程，可执行点名整肃或常规观察。" },
     "PREPARED": { "label": "就绪", "color": "#5d90b8", "desc": "已进入规程秩序，可执行项圈点检、束缚或轻度试探。" },

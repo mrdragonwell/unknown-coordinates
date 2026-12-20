@@ -10,13 +10,28 @@ import {
   triggerNextBuyerEvent,
   advanceClockByMinutes
 } from './sim/simulation.js';
-import { runSystemSettlement, runTrainingSession } from './sim/settlement.js';
+import { runSystemSettlement, runTrainingSession, getTensionTier } from './sim/settlement.js';
 import { ensureDungeonState, executeDungeonAction, useDungeonConsumable } from './sim/dungeon.js';
-import { refineEssence, exportEssenceForFunds, purchaseDungeonUpgrade, formatMl } from './sim/economy.js';
-import { addMemory, runFallbackDailyReflection } from './sim/memory.js';
+import {
+  refineEssence,
+  exportEssenceForFunds,
+  purchaseDungeonUpgrade,
+  fulfillEssenceOrder,
+  spendEssenceSkill,
+  formatMl
+} from './sim/economy.js';
+import {
+  ensureAutonomyState,
+  canCallAutonomyApi,
+  generateFallbackInteraction,
+  applyInteractionOutcome,
+  getNpcRelation,
+  describeRelationTone
+} from './sim/npc_autonomy.js';
+import { addMemory, retrieveMemories, runFallbackDailyReflection } from './sim/memory.js';
 import { loadGameState, saveGameState, clearGameState } from './storage/db.js';
 import { getApiKey, completeDeepSeek, getModel } from './llm/deepseek.js';
-import { buildAmbientChatMessages, buildDailyReflectionMessages, buildAwaySummaryMessages } from './llm/prompts.js';
+import { buildNpcInteractionMessages, buildDailyReflectionMessages, buildAwaySummaryMessages } from './llm/prompts.js';
 import { renderHud, showToast } from './ui/hud.js';
 import { renderZoneMapModal } from './ui/mapview.js';
 import { DialogueController } from './ui/dialogue.js';
@@ -73,6 +88,7 @@ class UnknownCoordinatesApp {
     const fresh = createInitialState(world, characters, zones, schedules, events, dungeon);
     this.state = saved && saved.npcs && saved.npcs.justin ? saved : fresh;
     ensureDungeonState(this.state, dungeon);
+    ensureAutonomyState(this.state);
 
     // Initialize Dialogue Controller
     this.dialogue = new DialogueController({
@@ -511,9 +527,27 @@ class UnknownCoordinatesApp {
             this.persistNow();
           }
         },
+        onFulfillOrder: (orderId) => {
+          const res = fulfillEssenceOrder(this.state, this.data.dungeon, orderId);
+          if (!res.ok) showToast(res.message);
+          else {
+            showToast(`订单已交付：资金 $${res.funds.toLocaleString()} · 暴露度 ${res.exposure}`);
+            renderHud(this.state, this.data, this.portraits);
+            this.persistNow();
+          }
+        },
+        onUseSkill: (skillId) => {
+          const res = spendEssenceSkill(this.state, this.data, skillId);
+          if (!res.ok) showToast(res.message);
+          else {
+            showToast('设施技能已激活（能量精华已扣减）');
+            renderHud(this.state, this.data, this.portraits);
+            this.persistNow();
+          }
+        },
         onRunSettlement: (type, npcId, mode) => this.executeSettlement(type, npcId, mode),
         onRunTraining: (track, npcId, strictness) => {
-          const res = runTrainingSession(this.state, { track, npcId, strictness });
+          const res = runTrainingSession(this.state, { track, npcId, strictness, dungeonData: this.data.dungeon });
           if (!res.ok) showToast(res.message);
           else {
             showToast(res.summary.slice(0, 44) + '…');
@@ -551,6 +585,11 @@ class UnknownCoordinatesApp {
     } else if (kind === 'settings') {
       titleEl.textContent = '⚙ 设置与存档管理';
       renderSettingsModal(bodyEl, this.state, {
+        onSaveAutonomy: (cfg) => {
+          const labelMap = { off: '关', low: '低', medium: '中', high: '高' };
+          showToast(`自主互动已保存：频率 ${labelMap[cfg.frequency] || cfg.frequency} · API 上限 ${cfg.dailyApiLimit}/天${cfg.offscreenSummaryOnly ? ' · 不在场仅摘要' : ''}`);
+          this.persistNow();
+        },
         onSavedKey: () => {
           showToast('DeepSeek API Key 与模型设置已保存到本机 localStorage');
           this.closeModal();
@@ -567,6 +606,7 @@ class UnknownCoordinatesApp {
         },
         onImportSave: async (importedState) => {
           ensureDungeonState(importedState, this.data.dungeon);
+          ensureAutonomyState(importedState);
           this.state = importedState;
           this.dialogue.setStateRef(this.state);
           await saveGameState(this.state);
@@ -633,48 +673,87 @@ class UnknownCoordinatesApp {
         } else if (ev.gainDeciml > 0) {
           showToast(`💧 周期契约被动提取 +${formatMl(ev.gainDeciml)}`, 2800);
         }
+      } else if (ev.type === 'backlog_loss') {
+        showToast(`⚠ 积压损耗：${ev.log.text.slice(0, 32)}…（损 ${formatMl(ev.lossDeciml)}，未入账）`, 4200);
       } else if (ev.type === 'day_end') {
         await this.runDailyReflection(ev.completedDay);
-      } else if (ev.type === 'ambient_chat') {
+      } else if (ev.type === 'npc_interaction' || ev.type === 'ambient_chat') {
         this.runAmbientNpcChat(ev.pair);
       }
     }
   }
 
   async runAmbientNpcChat(pair) {
-    if (!getApiKey() || document.hidden) return;
+    if (!pair) return;
+    const auto = ensureAutonomyState(this.state);
+    if (auto.frequency === 'off') return;
     const charA = this.data.characters.find((c) => c.id === pair.a);
     const charB = this.data.characters.find((c) => c.id === pair.b);
-    if (!charA || !charB) return;
+    const npcA = this.state.npcs[pair.a];
+    const npcB = this.state.npcs[pair.b];
+    if (!charA || !charB || !npcA || !npcB) return;
 
-    const msgs = buildAmbientChatMessages(charA, charB, pair.zoneName, this.state.clock.day, formatClock(this.state.clock));
-    const res = await completeDeepSeek({ messages: msgs, model: getModel(), maxTokens: 96, temperature: 0.85 }).catch(() => ({ ok: false }));
-    if (!res.ok || !res.content) return;
+    const personaCtx = pair.zoneGroup === 'surface_angel_grove' ? 'justin' : 'molong';
+    let lineA = '';
+    let lineB = '';
+    let summary = '';
+    let usedApi = false;
 
-    const lines = res.content.split('\n').map((s) => s.trim()).filter(Boolean);
-    const lineA = (lines[0] || '').replace(/^A[:：]\s*/i, '');
-    const lineB = (lines[1] || '').replace(/^B[:：]\s*/i, '');
-
-    if (pair.playerPresent) {
-      if (lineA) {
-        this.state.npcs[pair.a].chatBubble = lineA.slice(0, 12);
-        this.state.npcs[pair.a].chatBubbleTimer = 6;
-      }
-      if (lineB) {
-        this.state.npcs[pair.b].chatBubble = lineB.slice(0, 12);
-        this.state.npcs[pair.b].chatBubbleTimer = 7.5;
-      }
-    } else {
-      // Fog of War: off-screen NPC chat enters Felix's surveillance log
-      this.state.logs.unshift({
-        id: `amb_${Date.now()}`,
-        day: this.state.clock.day,
-        time: formatClock(this.state.clock),
-        source: `监控拾音 · ${pair.zoneName}`,
-        text: `${charA.name.split(' ')[0]}：「${lineA}」 / ${charB.name.split(' ')[0]}：「${lineB}」`,
-        category: 'surveillance'
+    if (!document.hidden && canCallAutonomyApi(this.state, pair.playerPresent, Boolean(getApiKey()))) {
+      auto.apiCallsToday += 1;
+      const relTone = describeRelationTone(getNpcRelation(this.state, pair.a, pair.b));
+      const memsA = retrieveMemories(this.state, pair.a, `${pair.label} ${npcB.shortName}`, {
+        limit: 2,
+        personaContext: personaCtx
       });
+      const memsB = retrieveMemories(this.state, pair.b, `${pair.label} ${npcA.shortName}`, {
+        limit: 2,
+        personaContext: personaCtx
+      });
+      const stressVal = this.state.dungeon?.sessions?.[pair.b]?.stress ?? 25;
+      const discVal = npcB.disciplineTraining ?? 20;
+      const stressLabelB = stressVal >= 75 ? '紧绷' : stressVal >= 45 ? '偏高' : '平稳';
+      const discLabelB = discVal >= 65 ? '熟练服从' : discVal >= 35 ? '基本配合' : '仍有抵触';
+      const tensionLabelB = getTensionTier(npcB.tension ?? 30).label;
+
+      const msgs = buildNpcInteractionMessages({
+        charA,
+        charB,
+        pair,
+        relTone,
+        memsA,
+        memsB,
+        tensionLabelB,
+        stressLabelB,
+        discLabelB,
+        day: this.state.clock.day,
+        timeStr: formatClock(this.state.clock),
+        crossLineMerged: Boolean(this.state.flags?.crossLineTriggered)
+      });
+
+      const res = await completeDeepSeek({ messages: msgs, model: getModel(), maxTokens: 110, temperature: 0.8 })
+        .catch(() => ({ ok: false }));
+      if (res.ok && res.content) {
+        const lines = res.content.split('\n').map((s) => s.trim()).filter(Boolean);
+        lineA = (lines.find((l) => /^A[:：]/i.test(l)) || lines[0] || '').replace(/^A[:：]\s*/i, '').trim();
+        lineB = (lines.find((l) => /^B[:：]/i.test(l)) || lines[1] || '').replace(/^B[:：]\s*/i, '').trim();
+        if (lineA && lineB) usedApi = true;
+      }
     }
+
+    if (!usedApi) {
+      const fb = generateFallbackInteraction(this.state, this.data, pair);
+      lineA = fb.lineA;
+      lineB = fb.lineB;
+      summary = fb.summary;
+    }
+
+    const rec = applyInteractionOutcome(this.state, this.data, pair, lineA, lineB, { usedApi, summary });
+    if (rec && pair.playerPresent) {
+      const mlNote = rec.essenceDeciml > 0 ? ` · +${formatMl(rec.essenceDeciml)}` : '';
+      showToast(`💬 ${npcA.shortName} ↔ ${npcB.shortName} · ${pair.label}${mlNote}`, 2800);
+    }
+    this.persistNow();
   }
 
   async runDailyReflection(completedDay) {

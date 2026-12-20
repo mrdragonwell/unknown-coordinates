@@ -1068,7 +1068,8 @@ export class TownRenderer {
       : (npc.activityIcon ? `${npc.activityIcon} ${npc.activity}` : npc.activity);
     if (!label) return;
 
-    const shortText = label.length > 10 ? label.slice(0, 9) + '…' : label;
+    const maxLen = npc.chatBubble ? 16 : 10;
+    const shortText = label.length > maxLen ? label.slice(0, maxLen - 1) + '…' : label;
     const fontSize = Math.max(9.5, Math.round(tp * 0.195));
     ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
     const padX = 7.5;

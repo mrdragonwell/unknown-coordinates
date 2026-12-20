@@ -22,6 +22,12 @@ export const FALLBACK_ECONOMY_CONFIG = {
   passiveMinDiscipline: 35,
   passiveBaseDecimlPerHour: 18,
   habituationFactor: 0.25,
+  backlogThreshold: 90,
+  backlogDecayReserve: 96,
+  backlogDecayHours: 6,
+  backlogDecayAmount: 14,
+  overExtractReserve: 20,
+  overExtractPenaltyMin: 240,
   ledgerLimit: 120
 };
 
@@ -56,13 +62,16 @@ export function createInitialEconomy(dungeonData) {
     upgrades[u.id] = 1;
   }
   return {
-    version: dungeonData?.version || '1.0.0',
+    version: dungeonData?.version || '1.1.0',
     essenceDeciml: cfg.initialEssenceDeciml,
     refinedDeciml: cfg.initialRefinedDeciml,
     vesselCapacityDeciml: cfg.initialVesselCapacityDeciml,
     overflowLossDeciml: 0,
+    backlogLossDeciml: 0,
     totalEarnedDeciml: cfg.initialEssenceDeciml,
     totalSpentDeciml: 0,
+    sourcesBreakdown: { '期初库存': cfg.initialEssenceDeciml },
+    sinksBreakdown: {},
     upgrades,
     ledger: [
       {
@@ -74,7 +83,7 @@ export function createInitialEconomy(dungeonData) {
         balanceAfterDeciml: cfg.initialEssenceDeciml,
         overflowLossDeciml: 0,
         reason: '期初储液库存',
-        source: '设施台账',
+        source: '期初库存',
         npcId: null
       }
     ]
@@ -99,11 +108,20 @@ export function ensureEconomyState(state, dungeonData) {
   if (!isValidSafeInt(state.economy.overflowLossDeciml) || state.economy.overflowLossDeciml < 0) {
     state.economy.overflowLossDeciml = 0;
   }
+  if (!isValidSafeInt(state.economy.backlogLossDeciml) || state.economy.backlogLossDeciml < 0) {
+    state.economy.backlogLossDeciml = 0;
+  }
   if (!isValidSafeInt(state.economy.totalEarnedDeciml) || state.economy.totalEarnedDeciml < 0) {
     state.economy.totalEarnedDeciml = state.economy.essenceDeciml;
   }
   if (!isValidSafeInt(state.economy.totalSpentDeciml) || state.economy.totalSpentDeciml < 0) {
     state.economy.totalSpentDeciml = 0;
+  }
+  if (!state.economy.sourcesBreakdown || typeof state.economy.sourcesBreakdown !== 'object') {
+    state.economy.sourcesBreakdown = {};
+  }
+  if (!state.economy.sinksBreakdown || typeof state.economy.sinksBreakdown !== 'object') {
+    state.economy.sinksBreakdown = {};
   }
   if (!state.economy.upgrades || typeof state.economy.upgrades !== 'object') {
     state.economy.upgrades = {};
@@ -208,8 +226,17 @@ export function applyEssenceTransaction(state, {
   }
 
   if (resource === 'raw') {
-    if (appliedDeltaDeciml > 0) econ.totalEarnedDeciml += appliedDeltaDeciml;
-    if (appliedDeltaDeciml < 0) econ.totalSpentDeciml += Math.abs(appliedDeltaDeciml);
+    if (appliedDeltaDeciml > 0) {
+      econ.totalEarnedDeciml += appliedDeltaDeciml;
+      const key = source || '其他入账';
+      econ.sourcesBreakdown[key] = (econ.sourcesBreakdown[key] || 0) + appliedDeltaDeciml;
+    }
+    if (appliedDeltaDeciml < 0) {
+      const absSpend = Math.abs(appliedDeltaDeciml);
+      econ.totalSpentDeciml += absSpend;
+      const key = source || '其他支出';
+      econ.sinksBreakdown[key] = (econ.sinksBreakdown[key] || 0) + absSpend;
+    }
   }
 
   const entry = {
@@ -263,6 +290,31 @@ export function disciplineBonus(discipline) {
   return 1 + 0.005 * clamp(discipline ?? 0, 0, 100);
 }
 
+export function reserveYieldMultiplier(reserve) {
+  const r = clamp(reserve ?? 50, 0, 100);
+  if (r >= 75) return 1.2;
+  if (r >= 40) return 1.0;
+  if (r >= 20) return 0.65;
+  return 0.28;
+}
+
+/**
+ * Personalized hourly reserve accumulation rate based on body mass, age, rest, nutrition, and recovery state.
+ */
+export function computeReserveRefillRatePerHour(charDef, npc, session = null) {
+  const baseHours = charDef?.refillHours || 48;
+  const baseRate = 100 / baseHours;
+  const weight = charDef?.weightKg || 75;
+  const age = charDef?.age || 28;
+  const bodyFactor = 0.92 + (weight - 70) * 0.005 + (age <= 25 ? 0.12 : age <= 29 ? 0.05 : 0);
+  const sleepFactor = npc?.sleeping ? 1.35 : 1.0;
+  const isEating = (npc?.activity || '').includes('吃') || (npc?.activity || '').includes('餐');
+  const nutritionFactor = isEating ? 1.25 : npc?.hunger === 'famished' ? 0.50 : npc?.hunger === 'hungry' ? 0.80 : 1.08;
+  const fatigueFactor = (session && (session.sessionState === 'OVERLOAD' || (session.stamina ?? 80) < 25)) ? 0.55 : 1.0;
+  const overPenaltyFactor = (npc?.overExtractPenaltyMin || 0) > 0 ? 0.55 : 1.0;
+  return Math.max(0.4, baseRate * bodyFactor * sleepFactor * nutritionFactor * fatigueFactor * overPenaltyFactor);
+}
+
 export function tagYieldMultiplier(activeTags = []) {
   const set = new Set(activeTags.map((t) => t.tag));
   let mult = 1;
@@ -275,6 +327,7 @@ export function tagYieldMultiplier(activeTags = []) {
 
 /**
  * Pure yield calculation for one dungeon action. Returns integer deciml and full breakdown.
+ * Preview ALWAYS uses this exact function so displayed +ml matches actual deposit before tank overflow.
  */
 export function computeActionYieldDeciml({
   action,
@@ -287,7 +340,8 @@ export function computeActionYieldDeciml({
   if (baseDeciml <= 0) {
     return {
       yieldDeciml: 0,
-      breakdown: { baseDeciml: 0, tensionMult: 1, discMult: 1, habMult: 1, tagMult: 1, facilityMult: 1, targetMult: 1 }
+      isOverExtract: false,
+      breakdown: { baseDeciml: 0, tensionMult: 1, reserveMult: 1, discMult: 1, habMult: 1, tagMult: 1, facilityMult: 1, targetMult: 1 }
     };
   }
   const cfg = getEconomyConfig(dungeonData);
@@ -295,21 +349,24 @@ export function computeActionYieldDeciml({
   const recentCount = (session?.recentGroups || []).filter((g) => g === action.habituationGroup).length;
 
   const tensionMult = action.economy.scalesWithTension ? tensionCurve(targetNpc?.tension ?? 30) : 1;
+  const reserveVal = targetNpc?.reserve ?? 50;
+  const reserveMult = reserveYieldMultiplier(reserveVal);
   const discMult = disciplineBonus(targetNpc?.disciplineTraining ?? 20);
   const habMult = habituationDecay(recentCount, cfg.habituationFactor);
   const tagMult = tagYieldMultiplier(session?.activeTags || []);
   const facilityMult = effects.yieldMult * (action.category === 'STIMULATION' ? effects.stimMult : 1);
-  // High-value subject (Jason Power Coin metabolism) yields higher density essence
   const targetMult = targetNpc?.id === 'jason' ? 1.35 : 1.0;
 
-  const raw = baseDeciml * tensionMult * discMult * habMult * tagMult * facilityMult * targetMult;
+  const raw = baseDeciml * tensionMult * reserveMult * discMult * habMult * tagMult * facilityMult * targetMult;
   const yieldDeciml = Math.max(1, Math.round(raw));
 
   return {
     yieldDeciml,
+    isOverExtract: reserveVal < (cfg.overExtractReserve ?? 20),
     breakdown: {
       baseDeciml,
       tensionMult: Number(tensionMult.toFixed(2)),
+      reserveMult: Number(reserveMult.toFixed(2)),
       discMult: Number(discMult.toFixed(2)),
       habMult: Number(habMult.toFixed(2)),
       tagMult: Number(tagMult.toFixed(2)),
@@ -456,4 +513,105 @@ export function purchaseDungeonUpgrade(state, dungeonData, upgradeId) {
     refinedCostDeciml,
     vesselCapacityDeciml: econ.vesselCapacityDeciml
   };
+}
+
+/**
+ * Direct buyer order fulfillment sink: spend raw or refined essence (ml) to earn funds and adjust exposure.
+ */
+export function fulfillEssenceOrder(state, dungeonData, orderId) {
+  const def = (dungeonData?.orders || []).find((o) => o.id === orderId);
+  if (!def) return { ok: false, message: '未找到指定订单。' };
+
+  const spendRes = applyEssenceTransaction(state, {
+    resource: def.resource || 'raw',
+    deltaDeciml: -def.costDeciml,
+    reason: `订单交付：${def.name}`,
+    source: '订单交付',
+    dungeonData
+  });
+  if (!spendRes.ok) return spendRes;
+
+  state.metrics.funds += def.fundsReward || 0;
+  state.metrics.exposure = clamp(state.metrics.exposure + (def.exposureDelta || 0), 0, 100);
+  state.metrics.deliveriesCompleted += 1;
+
+  const unit = def.resource === 'refined' ? '高纯 ml' : 'ml';
+  const logEntry = {
+    id: `ord_${orderId}_${Date.now()}`,
+    day: state.clock.day,
+    time: formatClock(state.clock),
+    source: '订单交付 · 冷链结算',
+    text: `交付 ${formatMl(def.costDeciml, { unit })} 完成「${def.name}」，入账 $${(def.fundsReward || 0).toLocaleString()}，暴露度 ${def.exposureDelta >= 0 ? `+${def.exposureDelta}` : def.exposureDelta}。`,
+    category: 'buyer'
+  };
+  state.logs.unshift(logEntry);
+  return { ok: true, orderId, funds: state.metrics.funds, exposure: state.metrics.exposure, logEntry };
+}
+
+/**
+ * Facility skill sink: spend raw essence (ml) to calm captive stress / restore focus or damp exposure.
+ */
+export function spendEssenceSkill(state, data, skillId) {
+  const dungeonData = data?.dungeon;
+  const def = (dungeonData?.skills || []).find((s) => s.id === skillId);
+  if (!def) return { ok: false, message: '未找到指定技能。' };
+
+  const spendRes = applyEssenceTransaction(state, {
+    resource: def.resource || 'raw',
+    deltaDeciml: -def.costDeciml,
+    reason: `设施技能：${def.displayName || def.name}`,
+    source: '技能消耗',
+    dungeonData
+  });
+  if (!spendRes.ok) return spendRes;
+
+  const eff = def.effects || {};
+  if (eff.exposureDelta) {
+    state.metrics.exposure = clamp(state.metrics.exposure + eff.exposureDelta, 0, 100);
+  }
+  if (eff.stressDelta || eff.focusDelta) {
+    for (const ch of data?.characters || []) {
+      if (ch.faction !== 'captive') continue;
+      const npc = state.npcs?.[ch.id];
+      const sess = state.dungeon?.sessions?.[ch.id];
+      if (npc && eff.focusDelta) npc.focus = clamp((npc.focus ?? 85) + eff.focusDelta, 0, 100);
+      if (sess && eff.stressDelta) sess.stress = clamp(sess.stress + eff.stressDelta, 0, 100);
+    }
+  }
+
+  const logEntry = {
+    id: `skill_${skillId}_${Date.now()}`,
+    day: state.clock.day,
+    time: formatClock(state.clock),
+    source: '设施技能 · 精华耗用',
+    text: `启用「${def.displayName || def.name}」（消耗 ${formatMl(def.costDeciml)}），效果已即时生效。`,
+    category: 'economy'
+  };
+  state.logs.unshift(logEntry);
+  return { ok: true, skillId, exposure: state.metrics.exposure, logEntry };
+}
+
+/**
+ * Record self-loss caused by prolonged reserve backlog (STRICTLY loss only — NEVER deposited into essenceDeciml!).
+ */
+export function recordBacklogLoss(state, npc, lostReserveUnits, dungeonData = null) {
+  const econ = ensureEconomyState(state, dungeonData);
+  const lossDeciml = Math.max(10, Math.round(lostReserveUnits * 8));
+  econ.backlogLossDeciml += lossDeciml;
+  const entry = {
+    id: `bkloss_${npc.id}_${Date.now()}`,
+    day: state.clock?.day ?? 1,
+    time: state.clock ? formatClock(state.clock) : '00:00',
+    resource: 'raw',
+    deltaDeciml: 0,
+    balanceAfterDeciml: econ.essenceDeciml,
+    overflowLossDeciml: lossDeciml,
+    reason: `${npc.shortName} · 积压自行损耗（未入账）`,
+    source: '积压损耗',
+    npcId: npc.id
+  };
+  econ.ledger.unshift(entry);
+  const cfg = getEconomyConfig(dungeonData);
+  if (econ.ledger.length > cfg.ledgerLimit) econ.ledger.length = cfg.ledgerLimit;
+  return { lossDeciml, entry };
 }

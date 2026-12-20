@@ -12,7 +12,8 @@ import {
   ensureEconomyState,
   formatMl,
   getEconomyConfig,
-  getUpgradeEffects
+  getUpgradeEffects,
+  reserveYieldMultiplier
 } from './economy.js';
 
 const NONCE_HISTORY_LIMIT = 24;
@@ -106,6 +107,9 @@ export function ensureDungeonState(state, dungeonData = null) {
       if (!Number.isSafeInteger(s.totalActions) || s.totalActions < 0) s.totalActions = 0;
       if (typeof s.restUntilMin !== 'number' || !Number.isFinite(s.restUntilMin)) s.restUntilMin = 0;
     }
+    if (typeof npc.focus !== 'number' || !Number.isFinite(npc.focus)) npc.focus = 85;
+    if (typeof npc.backlogHours !== 'number' || !Number.isFinite(npc.backlogHours)) npc.backlogHours = 0;
+    if (typeof npc.overExtractPenaltyMin !== 'number' || !Number.isFinite(npc.overExtractPenaltyMin)) npc.overExtractPenaltyMin = 0;
   }
   if (!Array.isArray(state.dungeon.recentNonces)) state.dungeon.recentNonces = [];
   if (typeof state.dungeon.passiveAccMinutes !== 'number' || !Number.isFinite(state.dungeon.passiveAccMinutes)) {
@@ -255,6 +259,7 @@ export function getAvailableDungeonActions(state, data, npcId) {
       lockReasons: locks,
       cooldownRemainingMin,
       estimatedYieldDeciml: yieldCalc.yieldDeciml,
+      isOverExtract: Boolean(yieldCalc.isOverExtract),
       aftercarePreviewDeciml,
       yieldBreakdown: yieldCalc.breakdown
     };
@@ -368,6 +373,17 @@ export function executeDungeonAction(state, data, { npcId, actionId, nonce = nul
   npc.tension = clamp((npc.tension ?? 30) + (effects.tensionDelta || 0), 0, 100);
   npc.reserve = clamp((npc.reserve ?? 50) + (effects.reserveDelta || 0), 0, 100);
   npc.disciplineTraining = clamp((npc.disciplineTraining ?? 20) + (effects.disciplineDelta || 0), 0, 100);
+  if ((effects.reserveDelta || 0) < 0 || yieldDeciml > 0 || aftercareBonusDeciml > 0) {
+    npc.backlogHours = 0;
+  }
+  const overExtractTriggered = Boolean(evaluated.isOverExtract && action.category === 'STIMULATION');
+  if (overExtractTriggered) {
+    session.stamina = clamp(session.stamina - 8, 0, 100);
+    session.stress = clamp(session.stress + 10, 0, 100);
+    session.trust = clamp(session.trust - 5, 0, 100);
+    npc.overExtractPenaltyMin = getEconomyConfig(dungeonData).overExtractPenaltyMin || 240;
+    npc.focus = clamp((npc.focus ?? 85) - 8, 0, 100);
+  }
 
   if (npcId === 'jason' && action.category === 'STIMULATION') {
     npc.sensitivityFloor = clamp((npc.sensitivityFloor ?? 18) + (action.intensityTier >= 3 ? 2 : 1), 10, 85);
@@ -422,6 +438,7 @@ export function executeDungeonAction(state, data, { npcId, actionId, nonce = nul
   if (aftercareBonusDeciml > 0) rewardParts.push(`结晶结算 +${formatMl(aftercareBonusDeciml)}`);
   if ((costs.essenceDeciml || 0) > 0) rewardParts.push(`支出 ${formatMl(costs.essenceDeciml)}`);
   if (overflowLossDeciml > 0) rewardParts.push(`容器溢出损耗 ${formatMl(overflowLossDeciml)}`);
+  if (overExtractTriggered) rewardParts.push('⚠ 储备见底过度采集（恢复放缓 4h）');
 
   const totalMlGainStr = rewardParts.length > 0 ? rewardParts.join('，') : '无直接精华入账';
   const overloadNotice = nextSessionState === 'OVERLOAD'
@@ -559,9 +576,12 @@ export function tickDungeonSimulation(state, data, minsAdvanced) {
     if (session.sessionState === 'OVERLOAD' && session.stress < 60 && session.stamina >= 25 && !hasTag(session, 'OVERLOADED')) {
       session.sessionState = 'IDLE';
     }
+    if ((npc.overExtractPenaltyMin || 0) > 0) {
+      npc.overExtractPenaltyMin = Math.max(0, npc.overExtractPenaltyMin - minsAdvanced);
+    }
   }
 
-  // Hourly passive essence generation from disciplined awake captives
+  // Hourly passive essence collection strictly backed by real captive reserve (no free printing!)
   dungeon.passiveAccMinutes += minsAdvanced;
   const interval = Math.max(15, cfg.passiveIntervalMin || 60);
   while (dungeon.passiveAccMinutes >= interval) {
@@ -571,19 +591,23 @@ export function tickDungeonSimulation(state, data, minsAdvanced) {
     for (const [id, npc] of Object.entries(state.npcs || {})) {
       if (id === 'justin' || npc.sedated || npc.sleeping) continue;
       if ((npc.disciplineTraining ?? 0) < cfg.passiveMinDiscipline) continue;
+      if ((npc.reserve ?? 0) < 28) continue;
       const charDef = (data.characters || []).find((c) => c.id === id);
       if (charDef && charDef.faction !== 'captive') continue;
-      const mult = (id === 'jason' ? 1.4 : 1.0) * upgEffects.yieldMult * (0.7 + ((npc.disciplineTraining ?? 0) / 100) * 0.6);
+      const rMult = reserveYieldMultiplier(npc.reserve);
+      const mult = (id === 'jason' ? 1.4 : 1.0) * upgEffects.yieldMult * rMult * (0.7 + ((npc.disciplineTraining ?? 0) / 100) * 0.6);
       const gainDeciml = Math.max(1, Math.round(cfg.passiveBaseDecimlPerHour * mult));
       const res = applyEssenceTransaction(state, {
         resource: 'raw',
         deltaDeciml: gainDeciml,
-        reason: `${npc.shortName} · 周期契约被动提取`,
+        reason: `${npc.shortName} · 周期契约释放回收`,
         source: '被动收集',
         npcId: id,
         dungeonData
       });
       if (res.ok) {
+        npc.reserve = clamp((npc.reserve ?? 0) - 5, 0, 100);
+        npc.backlogHours = Math.max(0, (npc.backlogHours ?? 0) - 2);
         totalGain += res.appliedDeltaDeciml;
         overflowLoss += res.overflowLossDeciml;
       }

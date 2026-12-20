@@ -4,7 +4,9 @@ import { findSlotForHour, formatClock } from './state.js';
 import { addMemory } from './memory.js';
 import { clamp } from './relationships.js';
 import { getTensionTier } from './settlement.js';
-import { tickDungeonSimulation } from './dungeon.js';
+import { tickDungeonSimulation, getAbsoluteMinutes } from './dungeon.js';
+import { getEconomyConfig, computeReserveRefillRatePerHour, recordBacklogLoss } from './economy.js';
+import { ensureAutonomyState, getInteractionIntervalMin, findAutonomousInteractionPair } from './npc_autonomy.js';
 
 /**
  * Simple tile collision check inside the active zone
@@ -69,12 +71,19 @@ export function stepSimulation(state, data, realDtSec) {
     state.clock.hour = Math.floor(totalDayMins / 60);
     state.clock.minute = totalDayMins % 60;
 
-    // Update physiology reserves & tension incrementally
+    // Update physiology reserves, personalized accumulation, tension & backlog penalty
     const hoursDelta = minsAdvanced / 60;
+    const econCfg = getEconomyConfig(data.dungeon);
+    const backlogThresh = econCfg.backlogThreshold ?? 90;
+    const decayReserve = econCfg.backlogDecayReserve ?? 96;
+    const decayHours = econCfg.backlogDecayHours ?? 6;
+    const decayAmount = econCfg.backlogDecayAmount ?? 14;
+
     for (const ch of data.characters) {
       if (ch.id === 'justin') continue;
       const npc = state.npcs[ch.id];
-      const refillRatePerHour = 100 / (ch.refillHours || 48);
+      const sess = state.dungeon?.sessions?.[ch.id];
+      const refillRatePerHour = computeReserveRefillRatePerHour(ch, npc, sess);
       npc.reserve = Math.min(100, npc.reserve + refillRatePerHour * hoursDelta);
 
       const driveMult = ch.baseDrive === 'extreme' ? 3.2 : ch.baseDrive === 'very_high' ? 2.1 : ch.baseDrive === 'high' ? 1.5 : 1.0;
@@ -82,6 +91,38 @@ export function stepSimulation(state, data, realDtSec) {
       const prevTier = getTensionTier(npc.tension).id;
       npc.tension = Math.min(100, npc.tension + tensionGain);
       const currTier = getTensionTier(npc.tension).id;
+
+      // Backlog penalty: near-cap reserve without release raises stress, erodes focus, eventually self-decays (no deposit!)
+      if (!npc.sedated) {
+        if (npc.reserve >= backlogThresh && !npc.sleeping) {
+          npc.backlogHours = (npc.backlogHours || 0) + hoursDelta;
+          npc.focus = Math.max(0, Math.min(100, (npc.focus ?? 85) - (npc.reserve >= decayReserve ? 2.8 : 1.6) * hoursDelta));
+          if (sess) {
+            sess.stress = Math.min(100, sess.stress + (npc.reserve >= decayReserve ? 2.6 : 1.4) * hoursDelta);
+          }
+          if (npc.reserve >= decayReserve && npc.backlogHours >= decayHours) {
+            npc.reserve = clamp(npc.reserve - decayAmount, 0, 100);
+            npc.tension = clamp(npc.tension - 18, 0, 100);
+            npc.focus = clamp((npc.focus ?? 85) - 5, 0, 100);
+            npc.backlogHours = 0;
+            if (sess) sess.stress = clamp(sess.stress + 4, 0, 100);
+            const lossInfo = recordBacklogLoss(state, npc, decayAmount, data.dungeon);
+            const logEntry = {
+              id: `backlog_${ch.id}_${Date.now()}`,
+              day: state.clock.day,
+              time: formatClock(state.clock),
+              source: '积压损耗 · 监控预警',
+              text: `${npc.shortName} 生理储备长期积压未释放，产生自行损耗（只损不入账，压力上升、专注下降）。`,
+              category: 'overflow'
+            };
+            state.logs.unshift(logEntry);
+            emitted.push({ type: 'backlog_loss', npcId: ch.id, lossDeciml: lossInfo.lossDeciml, log: logEntry });
+          }
+        } else {
+          npc.backlogHours = Math.max(0, (npc.backlogHours || 0) - hoursDelta * 0.5);
+          npc.focus = Math.max(0, Math.min(100, (npc.focus ?? 85) + (npc.sleeping ? 3.5 : 1.8) * hoursDelta));
+        }
+      }
 
       // Jason hunger ramps up fast due to 3x Power Coin metabolism
       if (ch.id === 'jason' && !npc.sedated) {
@@ -166,12 +207,14 @@ export function stepSimulation(state, data, realDtSec) {
       emitted.push({ type: 'exposure_alert', event: crisis });
     }
 
-    // Occasional NPC-to-NPC ambient chat opportunity (low frequency to control token cost)
-    if (currTotalMin - state.lastNpcAmbientChatMinute >= 95) {
-      const pair = findAmbientChatPair(state, zoneById);
+    // Configurable NPC-to-NPC autonomous interaction trigger (MIT Generative Agents perception step)
+    const auto = ensureAutonomyState(state);
+    const intervalMin = getInteractionIntervalMin(auto.frequency);
+    if (Number.isFinite(intervalMin) && currTotalMin - state.lastNpcAmbientChatMinute >= intervalMin) {
+      const pair = findAutonomousInteractionPair(state, data);
       if (pair) {
         state.lastNpcAmbientChatMinute = currTotalMin;
-        emitted.push({ type: 'ambient_chat', pair });
+        emitted.push({ type: 'npc_interaction', pair });
       }
     }
 
@@ -181,12 +224,24 @@ export function stepSimulation(state, data, realDtSec) {
     }
   }
 
-  // Sync schedules & smoothly walk residents within their zone
+  // Sync schedules (with temporary planOverrides from interactions) & smoothly walk residents
+  const nowAbsMin = getAbsoluteMinutes(state);
+  if (state.planOverrides) {
+    for (const [oid, ov] of Object.entries(state.planOverrides)) {
+      if (!ov || ov.expiresAtMin <= nowAbsMin) delete state.planOverrides[oid];
+    }
+  }
+
   for (const ch of data.characters) {
     const npc = state.npcs[ch.id];
     if (npc.chatBubbleTimer > 0) {
       npc.chatBubbleTimer = Math.max(0, npc.chatBubbleTimer - realDtSec);
       if (npc.chatBubbleTimer === 0) npc.chatBubble = '';
+    }
+    if (npc.interactionTimer > 0) {
+      npc.interactionTimer = Math.max(0, npc.interactionTimer - realDtSec);
+      npc.moving = false;
+      continue;
     }
 
     // Player-controlled Justin does not get overridden by schedule in control mode
@@ -195,7 +250,11 @@ export function stepSimulation(state, data, realDtSec) {
       continue;
     }
 
-    const slot = findSlotForHour(data.schedules[ch.id] || [], state.clock.day, state.clock.hour);
+    const baseSlot = findSlotForHour(data.schedules[ch.id] || [], state.clock.day, state.clock.hour);
+    const override = ch.id !== 'justin' ? state.planOverrides?.[ch.id] : null;
+    const slot = override
+      ? { zone: override.zone, waypoint: override.waypoint, activity: override.activity, icon: override.icon || '•', sleeping: false }
+      : baseSlot;
     if (!slot) continue;
 
     npc.activity = slot.activity;
@@ -213,13 +272,11 @@ export function stepSimulation(state, data, realDtSec) {
       npc.targetY = safe.y;
       npc.moving = false;
       if (ch.id === 'justin' && state.controlMode === 'observe') {
-        // In observe mode, let camera stay where user is watching unless user follows
         state.currentPersona = targetZone?.persona || 'molong';
       }
     } else {
       const z = zoneById[npc.zone];
       const wp = z?.waypoints?.[slot.waypoint];
-      // Occasional subtle wandering around waypoint when awake
       if (!npc.sleeping && !npc.moving && wp && Math.random() < realDtSec * 0.22) {
         const jitterX = wp.x + 0.5 + (Math.random() - 0.5) * 2.2;
         const jitterY = wp.y + 0.5 + (Math.random() - 0.5) * 1.8;
