@@ -31,10 +31,10 @@ export const CHARACTER_STYLES = {
     skin: '#e8c2a2', skinShade: '#c49674',
     hair: '#2b2019', hairHi: '#6b513e', hairStyle: 'sidepart',
     top: '#f6f2e8', topShade: '#d4ccbc', topAccent: '#e4ddd0', belt: '#1b1d23',
-    pants: '#efeae0', shoes: '#e5be9b', rim: '#fffaf0',
+    pants: '#efeae0', shoes: '#f7faff', rim: '#fffaf0',
     eyeCol: '#402618', jaw: 'refined',
     heightOff: -1, broad: 1, legW: 12,
-    glasses: '#15181e', glassesStyle: 'rect', isDojoGi: true, barefoot: true
+    glasses: '#15181e', glassesStyle: 'rect', isDojoGi: true, crewSocks: true
   },
   jason: {
     skin: '#e6b48c', skinShade: '#bd8660',
@@ -341,12 +341,36 @@ function drawCharacterFrame(style, dir, phase, isIdleAlt = false) {
       ctx.fillStyle = '#5a6678';
       ctx.fillRect(lx + 2, ly + legH - 6.5, legW - 4, 1.2);
       ctx.fillRect(rx + 2, ry + legH - 6.5, legW - 4, 1.2);
+    } else if (style.crewSocks) {
+      // Crisp white mid-calf crew socks clearly distinct from warm ivory gi trousers
+      const drawCrewSock = (sx, sy) => {
+        // Trouser hem cuff divider
+        ctx.fillStyle = '#a89f90';
+        ctx.fillRect(sx + 0.5, sy + legH - 10.2, legW - 1, 1.6);
+        // Cool white crew sock shaft rising to mid-calf
+        rr(ctx, sx + 1, sy + legH - 8.8, legW - 2, 8.8, 1.6, '#f8fbff', outline, 1.1);
+        // Ribbed elastic cuff stripes at top of sock
+        ctx.fillStyle = '#9aa7b8';
+        ctx.fillRect(sx + 1.8, sy + legH - 7.8, legW - 3.6, 1.2);
+        ctx.fillStyle = '#cdd6e3';
+        ctx.fillRect(sx + 1.8, sy + legH - 5.9, legW - 3.6, 1.1);
+      };
+      drawCrewSock(lx, ly);
+      drawCrewSock(rx, ry);
     }
 
-    // Shoes / bare dojo feet
-    if (style.barefoot) {
-      rr(ctx, lx - 0.5, ly + legH - 2, legW + 1.5, 5.5, 2.8, style.skin, outline, 1.5);
-      rr(ctx, rx - 1, ry + legH - 2, legW + 1.5, 5.5, 2.8, style.skin, outline, 1.5);
+    // Shoes / socked feet (zero barefoot characters)
+    if (style.crewSocks) {
+      const drawSockFoot = (fx, fy) => {
+        rr(ctx, fx - 0.5, fy + legH - 2.6, legW + 1.5, 5.8, 2.7, '#f8fbff', outline, 1.6);
+        // Soft cool-gray knitted heel/sole shading so foot unmistakably reads as a sock (not shoe, not bare skin)
+        ctx.fillStyle = '#c4cedb';
+        ctx.fillRect(fx + 1.2, fy + legH + 0.7, legW - 1.8, 1.5);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(fx + 2, fy + legH - 1.6, 4.5, 1.4);
+      };
+      drawSockFoot(lx, ly);
+      drawSockFoot(rx - 0.5, ry);
     } else {
       rr(ctx, lx - 1, ly + legH - 3, legW + 2.5, 7, 3.3, style.shoes, outline, 1.8);
       rr(ctx, rx - 1.2, ry + legH - 3, legW + 2.5, 7, 3.3, style.shoes, outline, 1.8);
@@ -376,9 +400,21 @@ function drawCharacterFrame(style, dir, phase, isIdleAlt = false) {
         rr(ctx, lx + 1, legTop + legH - 6, legW - 1.5, 5, 1.4, dir === 'left' ? '#42b8ab' : '#eb7152');
       } else if (style.whiteSocks) {
         rr(ctx, lx + 1, legTop + legH - 5.5, legW - 1.5, 4.5, 1.4, '#f5f7fb');
+      } else if (style.crewSocks) {
+        const sockFill = isFront ? '#f8fbff' : '#dce4ee';
+        ctx.fillStyle = '#a89f90';
+        ctx.fillRect(lx + 0.5, legTop + legH - 10, legW - 0.5, 1.5);
+        rr(ctx, lx + 1, legTop + legH - 8.6, legW - 1.5, 8.6, 1.5, sockFill, outline, 1.1);
+        ctx.fillStyle = isFront ? '#9aa7b8' : '#8593a6';
+        ctx.fillRect(lx + 1.8, legTop + legH - 7.5, legW - 3.1, 1.2);
+        ctx.fillStyle = '#cdd6e3';
+        ctx.fillRect(lx + 1.8, legTop + legH - 5.6, legW - 3.1, 1.1);
       }
-      if (style.barefoot) {
-        rr(ctx, lx - 1, 73, legW + 2.5, 5.5, 2.8, style.skin, outline, 1.5);
+      if (style.crewSocks) {
+        const footFill = isFront ? '#f8fbff' : '#dce4ee';
+        rr(ctx, lx - 1, 73.2, legW + 2.6, 5.8, 2.7, footFill, outline, 1.6);
+        ctx.fillStyle = '#c4cedb';
+        ctx.fillRect(lx + 1, 76.5, legW - 1.5, 1.4);
       } else {
         rr(ctx, lx - 1, 73, legW + 3, 7, 3.3, style.shoes, outline, 1.8);
         if (style.shoeAccent) {

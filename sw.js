@@ -1,4 +1,4 @@
-const CACHE_NAME = 'unknown-coordinates-v10';
+const CACHE_NAME = 'unknown-coordinates-v11';
 const STATIC_ASSETS = [
   './',
   './index.html',
