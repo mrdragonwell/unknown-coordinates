@@ -1,7 +1,7 @@
 // High-Resolution Smooth Hand-Drawn 2D Canvas Town Renderer
-// Features: smooth anti-aliased rendering, 64x64 painterly tiles, 64x84 hand-drawn 4-frame walk
-// + 2-frame idle sprites, volumetric lighting & cast sunbeams, foreground canopy depth fade,
-// smooth wooden signposts, and storybook parchment overhead bubbles.
+// Features: smooth anti-aliased rendering, 64x64 painterly tiles, 96x144 illustrated 4-frame walk
+// + 3-frame idle (calm/breathe/blink) sprites, state-linked prop animations, volumetric lighting,
+// occlusion-safe z-sorting, and viewport-clamped overhead bubbles.
 
 import { buildTileset, drawProp, tileVariantIndex } from './tileset.js';
 import { buildSpriteSheets, SPRITE_W, SPRITE_H } from './sprites.js';
@@ -33,6 +33,7 @@ export class TownRenderer {
     this.tapRipple = null;
     this.lastRenderEntities = [];
     this.lastRenderExits = [];
+    this.lastAnimState = {};
     this.resize();
   }
 
@@ -72,10 +73,10 @@ export class TownRenderer {
     const sy = clientY - rect.top;
 
     let bestEntity = null;
-    let bestDist = 44;
+    let bestDist = 48;
     for (const ent of this.lastRenderEntities) {
       const dx = sx - ent.screenX;
-      const dy = sy - (ent.screenY - this.tilePx * 0.45);
+      const dy = sy - (ent.screenY - this.tilePx * 0.62);
       const dist = Math.hypot(dx, dy);
       if (dist < bestDist) {
         bestDist = dist;
@@ -94,8 +95,8 @@ export class TownRenderer {
     return { type: 'floor', tx: tile.x, ty: tile.y };
   }
 
-  spawnAmbientParticles(zone, residentsInZone, dt) {
-    if (this.particles.length < 34 && Math.random() < dt * 4.5) {
+  spawnAmbientParticles(zone, residentsInZone, dt, animState = {}) {
+    if (this.particles.length < 40 && Math.random() < dt * (animState.isCollecting || animState.isTraining ? 6.5 : 4.2)) {
       if (zone.lighting === 'atrium_skylight' || zone.lighting === 'surface_sunlight') {
         this.particles.push({
           x: (2 + Math.random() * (zone.width - 4)) * this.tilePx,
@@ -120,23 +121,65 @@ export class TownRenderer {
           color: 'rgba(245, 240, 228, 0.42)'
         });
       } else if (zone.id === 'collection_bay' || zone.id === 'laboratory') {
-        // Subtle cryo-vent cold vapor near cryo cabinet
+        // Subtle cryo-vent cold vapor near cryo cabinet + fluid vapor near tanks when collecting
+        const fromTanks = zone.id === 'collection_bay' && animState.isCollecting && Math.random() < 0.55;
         this.particles.push({
-          x: (2.5 + Math.random() * 2.2) * this.tilePx,
-          y: 2.7 * this.tilePx,
+          x: fromTanks
+            ? (10.3 + Math.random() * 1.4) * this.tilePx
+            : (2.5 + Math.random() * 2.2) * this.tilePx,
+          y: fromTanks ? 6.1 * this.tilePx : 2.7 * this.tilePx,
+          vx: (Math.random() - 0.5) * 7,
+          vy: fromTanks ? -8 - Math.random() * 7 : 5 + Math.random() * 6,
+          life: fromTanks ? 1.25 : 1.15,
+          maxLife: fromTanks ? 1.25 : 1.15,
+          size: fromTanks ? 3.5 : 3.2,
+          color: fromTanks ? 'rgba(255, 224, 148, 0.34)' : 'rgba(130, 226, 255, 0.34)'
+        });
+      } else if (zone.id === 'containment') {
+        // Cool damp HVAC vapor drifting down from corridor pipes
+        this.particles.push({
+          x: (3.2 + Math.random() * 11.5) * this.tilePx,
+          y: 1.65 * this.tilePx,
           vx: (Math.random() - 0.5) * 6,
-          vy: 5 + Math.random() * 6,
-          life: 1.1,
-          maxLife: 1.1,
+          vy: 5 + Math.random() * 5,
+          life: 1.35,
+          maxLife: 1.35,
+          size: 3.4,
+          color: 'rgba(176, 214, 240, 0.24)'
+        });
+      } else if (zone.id === 'training_ground' && animState.isTraining) {
+        // Light magnesium chalk dust drifting near punching bags / kettlebell stand
+        this.particles.push({
+          x: (5.4 + Math.random() * 2.2) * this.tilePx,
+          y: (3.6 + Math.random() * 0.8) * this.tilePx,
+          vx: (Math.random() - 0.5) * 10,
+          vy: -4 - Math.random() * 5,
+          life: 0.9,
+          maxLife: 0.9,
           size: 3,
-          color: 'rgba(130, 226, 255, 0.36)'
+          color: 'rgba(238, 244, 250, 0.32)'
         });
       }
     }
 
-    // Character signature kinetic cues (Dennis cyan sparks, Nolan embers, sleeping Zzz drift)
+    // Grounding panel faint cyan arc cue inside Dennis's cell when tension rises
+    if (zone.id === 'containment' && (animState.dennisTension || 0) >= 50 && this.particles.length < 40 && Math.random() < dt * 2.8) {
+      this.particles.push({
+        x: 12.5 * this.tilePx + (Math.random() - 0.5) * 16,
+        y: 2.5 * this.tilePx + (Math.random() - 0.5) * 12,
+        vx: (Math.random() - 0.5) * 24,
+        vy: -8 - Math.random() * 10,
+        life: 0.32,
+        maxLife: 0.32,
+        size: 2.4,
+        color: '#6ce8ff'
+      });
+    }
+
+    // Character signature kinetic cues (Dennis cyan sparks, Nolan embers)
     for (const r of residentsInZone) {
-      if (r.id === 'dennis' && !r.sleeping && Math.random() < dt * (r.tension >= 55 ? 6.0 : 2.0)) {
+      if (this.particles.length >= 40) break;
+      if (r.id === 'dennis' && !r.sleeping && Math.random() < dt * (r.tension >= 55 ? 5.5 : 1.8)) {
         this.particles.push({
           x: r.x * this.tilePx + (Math.random() - 0.5) * 20,
           y: (r.y - 0.55) * this.tilePx + (Math.random() - 0.5) * 16,
@@ -144,11 +187,11 @@ export class TownRenderer {
           vy: -12 - Math.random() * 16,
           life: 0.42,
           maxLife: 0.42,
-          size: 3,
+          size: 2.8,
           color: '#58deff'
         });
       }
-      if (r.id === 'nolan' && !r.sleeping && Math.random() < dt * (r.tension >= 50 ? 5.5 : 1.8)) {
+      if (r.id === 'nolan' && !r.sleeping && Math.random() < dt * (r.tension >= 50 ? 5.0 : 1.6)) {
         this.particles.push({
           x: r.x * this.tilePx + (Math.random() - 0.5) * 16,
           y: (r.y - 0.45) * this.tilePx,
@@ -156,7 +199,7 @@ export class TownRenderer {
           vy: -16 - Math.random() * 18,
           life: 0.58,
           maxLife: 0.58,
-          size: 3,
+          size: 2.8,
           color: '#ff9642'
         });
       }
@@ -293,7 +336,71 @@ export class TownRenderer {
       }
     }
 
-    // 2. Ground layer props (rugs, tatami, roads, containment cell floor plates, conduits, personal clutter)
+    // 2. Compute live game-state animation hooks (idle/standby vs active machinery)
+    const eco = state.economy || {};
+    const cap = Math.max(1, Number(eco.vesselCapacityDeciml) || 1);
+    const essenceRatio = Math.max(0.06, Math.min(1, (Number(eco.essenceDeciml) || 0) / cap));
+    const refinedRatio = Math.max(0.06, Math.min(1, (Number(eco.refinedDeciml) || 0) / cap));
+    const exposure = Number(state.metrics?.exposure ?? 0);
+    const sessions = state.dungeon?.sessions || {};
+    const hasSessionActive = Object.values(sessions).some((s) =>
+      s && (s.sessionState === 'PREPARED' || s.sessionState === 'ENGAGED' || s.sessionState === 'PEAK' || s.sessionState === 'AFTERCARE')
+    );
+    const hasSessionOverload = Object.values(sessions).some((s) => s && s.sessionState === 'OVERLOAD');
+    const isCollecting = zone.id === 'collection_bay' && residentsInZone.some((r) =>
+      r.id !== 'justin' && !r.sleeping && (
+        /采|提取|约束|维护|结算/.test(r.activity || '') ||
+        sessions[r.id]?.sessionState === 'ENGAGED' ||
+        sessions[r.id]?.sessionState === 'PEAK' ||
+        (r.x >= 5.8 && r.x <= 9.2 && r.y >= 5.8 && r.y <= 8.2)
+      )
+    );
+    const isTraining = zone.id === 'training_ground' && residentsInZone.some((r) =>
+      r.id !== 'justin' && !r.sleeping && (
+        /训|沙袋|拳|体能|杠铃|卧推|引体|搏击|热身|纪律/.test(r.activity || '') ||
+        sessions[r.id]?.sessionState === 'ENGAGED' ||
+        sessions[r.id]?.sessionState === 'PEAK'
+      )
+    );
+    const isMonitoring = residentsInZone.some((r) =>
+      !r.sleeping && /监控|实验|数据|演算/.test(r.activity || '')
+    );
+    const dennisTension = Number(state.npcs?.dennis?.tension ?? 0);
+    const nolanTension = Number(state.npcs?.nolan?.tension ?? 0);
+    const cellTension = {
+      '01': Number(state.npcs?.jason?.tension ?? 0),
+      'C-01': Number(state.npcs?.jason?.tension ?? 0),
+      '02': dennisTension,
+      'C-02': dennisTension,
+      '03': Number(state.npcs?.ethan?.tension ?? 0),
+      'C-03': Number(state.npcs?.ethan?.tension ?? 0),
+      '04': nolanTension,
+      'C-04': nolanTension
+    };
+    const cellLockState = {
+      'C-01': sessions.jason?.sessionState || 'IDLE',
+      'C-02': sessions.dennis?.sessionState || 'IDLE',
+      'C-03': sessions.ethan?.sessionState || 'IDLE',
+      'C-04': sessions.nolan?.sessionState || 'IDLE'
+    };
+    const animState = {
+      zoneId: zone.id,
+      essenceRatio,
+      refinedRatio,
+      exposure,
+      isCollecting,
+      isTraining,
+      isMonitoring,
+      hasSessionActive,
+      hasSessionOverload,
+      dennisTension,
+      nolanTension,
+      cellTension,
+      cellLockState
+    };
+    this.lastAnimState = animState;
+
+    // Ground layer props (rugs, tatami, roads, containment cell floor plates, conduits, personal clutter)
     const WALL_MOUNT_TYPES = new Set([
       'wall_lamp', 'cam_node', 'window_sun', 'dojo_banner',
       'wall_sign', 'wall_pipes', 'wall_vent', 'monitor_wall', 'range_hood', 'wall_timer'
@@ -306,7 +413,7 @@ export class TownRenderer {
       if (WALL_MOUNT_TYPES.has(prop.type) || prop.y < 2) {
         wallMounted.push(prop);
       } else if (!prop.solid) {
-        drawProp(ctx, prop, tp, timeSec);
+        drawProp(ctx, prop, tp, timeSec, animState);
       } else {
         foregroundProps.push(prop);
         if (prop.type === 'palm_tree' || prop.type === 'tree_oak' || prop.type === 'building_dojo' || prop.type === 'building_office') {
@@ -317,7 +424,7 @@ export class TownRenderer {
 
     // Ensure pipes render behind wall signs/monitors/cameras mounted on top of them
     wallMounted.sort((a, b) => (a.type === 'wall_pipes' ? -1 : b.type === 'wall_pipes' ? 1 : 0));
-    for (const prop of wallMounted) drawProp(ctx, prop, tp, timeSec);
+    for (const prop of wallMounted) drawProp(ctx, prop, tp, timeSec, animState);
 
     // 3. Diegetic in-game exit signage (wooden Stardew signposts outdoors, brass threshold plaques indoors)
     this.lastRenderExits = [];
@@ -343,12 +450,23 @@ export class TownRenderer {
       }
     }
 
-    // 4. Y-sorted foreground props + 64x84 hand-drawn residents
+    // 4. Y-sorted foreground props + 96x144 illustrated residents (with glass_wall_v occlusion guard)
     const drawList = [];
     for (const prop of foregroundProps) {
+      const isBehindGlass = prop.type === 'glass_wall_v' && residentsInZone.some((npc) =>
+        npc.x > prop.x - 0.5 && npc.x < prop.x + prop.w + 0.85 &&
+        npc.y > prop.y - 0.3 && npc.y < prop.y + prop.h + 0.25
+      );
       drawList.push({
-        sortY: (prop.y + prop.h) * tp,
-        draw: () => drawProp(ctx, prop, tp, timeSec)
+        sortY: isBehindGlass ? prop.y * tp : (prop.y + prop.h) * tp,
+        draw: () => {
+          if (isBehindGlass) {
+            ctx.save();
+            ctx.globalAlpha = 0.72;
+          }
+          drawProp(ctx, prop, tp, timeSec, animState);
+          if (isBehindGlass) ctx.restore();
+        }
       });
     }
 
@@ -390,7 +508,7 @@ export class TownRenderer {
         ctx.beginPath();
         ctx.rect(ox, oy, ow, oh);
         ctx.clip();
-        drawProp(ctx, ov, tp, timeSec);
+        drawProp(ctx, ov, tp, timeSec, animState);
         ctx.restore();
       }
     }
@@ -408,8 +526,8 @@ export class TownRenderer {
       }
     }
 
-    // 6. Soft anti-aliased ambient particles (sunlit motes, steam wisps, bio-arc sparks)
-    this.spawnAmbientParticles(zone, residentsInZone, dt);
+    // 6. Soft anti-aliased ambient particles (sunlit motes, steam wisps, cryo/tank vapor, chalk, sparks)
+    this.spawnAmbientParticles(zone, residentsInZone, dt, animState);
     for (const pt of this.particles) {
       const a = Math.max(0, pt.life / pt.maxLife);
       ctx.globalAlpha = a * 0.85;
@@ -475,41 +593,44 @@ export class TownRenderer {
       } else if (prop.type === 'monitor_bank' || prop.type === 'monitor_wall' || prop.type === 'operator_console' || prop.type === 'cryo_cabinet' || prop.type === 'desk_hacker' || prop.type === 'bio_scanner') {
         const lx = (prop.x + prop.w / 2) * tp;
         const ly = (prop.y + prop.h) * tp;
+        const activeBoost = (prop.type === 'operator_console' && animState.isCollecting) || animState.isMonitoring ? 1.25 : 0.85;
         const rad = prop.type === 'monitor_wall' || prop.type === 'operator_console' ? tp * 2.9 : tp * 2.3;
         const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
-        grad.addColorStop(0, 'rgba(84, 218, 255, 0.26)');
-        grad.addColorStop(0.55, 'rgba(64, 182, 228, 0.09)');
+        grad.addColorStop(0, `rgba(84, 218, 255, ${(0.24 * activeBoost).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(64, 182, 228, ${(0.08 * activeBoost).toFixed(3)})`);
         grad.addColorStop(1, 'rgba(84, 218, 255, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
       } else if (prop.type === 'extraction_chair') {
-        // Stark overhead surgical spotlight focused directly onto the Collection Bay extraction chair
+        // Surgical spotlight + pulsing energy halo only while active collection is running
         const lx = (prop.x + prop.w / 2) * tp;
         const ly = (prop.y + prop.h / 2) * tp;
-        const rad = tp * 3.1;
+        const rad = tp * (animState.isCollecting ? 3.5 : 2.8);
+        const pulseBoost = animState.isCollecting ? (0.34 + 0.1 * Math.sin(timeSec * 4.5)) : 0.22;
         const grad = ctx.createRadialGradient(lx, ly, 6, lx, ly, rad);
-        grad.addColorStop(0, 'rgba(218, 244, 255, 0.30)');
-        grad.addColorStop(0.52, 'rgba(148, 212, 245, 0.12)');
+        grad.addColorStop(0, animState.isCollecting ? `rgba(128, 232, 255, ${pulseBoost.toFixed(3)})` : `rgba(208, 236, 255, ${pulseBoost.toFixed(3)})`);
+        grad.addColorStop(0.52, animState.isCollecting ? 'rgba(255, 206, 118, 0.14)' : 'rgba(148, 212, 245, 0.09)');
         grad.addColorStop(1, 'rgba(148, 212, 245, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
       } else if (prop.type === 'storage_tanks') {
-        // Warm golden-amber + cyan bioluminescent glow from the pressurized fluid tanks
+        // Warm golden-amber + cyan bioluminescent glow scaled by live essence level
         const lx = (prop.x + prop.w / 2) * tp;
         const ly = (prop.y + prop.h / 2) * tp;
-        const rad = tp * 2.3;
+        const rad = tp * 2.4;
+        const lvlBoost = 0.72 + animState.essenceRatio * 0.45 + (animState.isCollecting ? 0.18 : 0);
         const grad = ctx.createRadialGradient(lx, ly, 4, lx, ly, rad);
-        grad.addColorStop(0, 'rgba(255, 214, 118, 0.28)');
-        grad.addColorStop(0.55, 'rgba(110, 224, 255, 0.11)');
+        grad.addColorStop(0, `rgba(255, 214, 118, ${(0.24 * lvlBoost).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(110, 224, 255, ${(0.1 * lvlBoost).toFixed(3)})`);
         grad.addColorStop(1, 'rgba(110, 224, 255, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
       } else if (prop.type === 'wall_timer') {
         const lx = (prop.x + prop.w / 2) * tp;
         const ly = (prop.y + prop.h / 2) * tp;
-        const rad = tp * 2.0;
+        const rad = tp * (animState.isTraining ? 2.2 : 1.5);
         const grad = ctx.createRadialGradient(lx, ly, 2, lx, ly, rad);
-        grad.addColorStop(0, 'rgba(255, 92, 74, 0.24)');
+        grad.addColorStop(0, animState.isTraining ? 'rgba(255, 92, 74, 0.28)' : 'rgba(255, 92, 74, 0.09)');
         grad.addColorStop(1, 'rgba(255, 92, 74, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(lx - rad, ly - rad, rad * 2, rad * 2);
@@ -575,9 +696,20 @@ export class TownRenderer {
       ctx.fillRect(0, 0, mapW, mapH);
     }
 
-    // 8. Refined overhead parchment bubbles above lighting
-    for (const npc of residentsInZone) {
-      this.drawBubble(ctx, npc, npc.x * tp, npc.y * tp, tp, state);
+    // 8. Viewport-clamped, anti-overlap overhead parchment bubbles above lighting
+    const placedBubbleRects = [];
+    const sprW = Math.round(tp * 1.06);
+    const sprH = Math.round(sprW * (SPRITE_H / SPRITE_W));
+    const charRects = residentsInZone.map((r) => ({
+      id: r.id,
+      x: r.x * tp - sprW * 0.40,
+      y: r.y * tp - sprH + tp * 0.22,
+      w: sprW * 0.80,
+      h: sprH + 18
+    }));
+    const sortedBubbles = [...residentsInZone].sort((a, b) => a.y - b.y);
+    for (const npc of sortedBubbles) {
+      this.drawBubble(ctx, npc, npc.x * tp, npc.y * tp, tp, placedBubbleRects, charRects);
     }
 
     ctx.restore();
@@ -843,30 +975,33 @@ export class TownRenderer {
     const sheet = this.sprites[spriteKey] || this.sprites.justin_molong;
     const dirSet = sheet[npc.dir || 'down'] || sheet.down;
 
+    const seed = (npc.id.charCodeAt(0) * 1.73 + npc.id.charCodeAt(npc.id.length - 1) * 0.91);
     let sprite;
     if (npc.moving) {
       const walkIdx = Math.floor(timeSec * 8.5) % 4;
       sprite = dirSet.walk[walkIdx];
+    } else if (!npc.sleeping && ((timeSec + seed) % 4.3) > 4.12 && dirSet.idle[2]) {
+      sprite = dirSet.idle[2];
     } else {
-      const idleIdx = Math.floor(timeSec * 1.4 + npc.x) % 2;
+      const idleIdx = Math.floor(timeSec * 1.5 + seed) % 2;
       sprite = dirSet.idle[idleIdx];
     }
 
-    // Smooth high-res downscaling/upscaling from 64x84 hand-drawn sprite canvas
-    const sw = Math.round(tp * 1.18);
+    // Smooth high-res downscaling from 96x144 illustrated sprite canvas (~1:1.8 head-to-body ratio)
+    const sw = Math.round(tp * 1.06);
     const sh = Math.round(sw * (SPRITE_H / SPRITE_W));
     const drawX = Math.round(pxX - sw / 2);
-    const drawY = Math.round(pxY - sh + tp * 0.24);
+    const drawY = Math.round(pxY - sh + tp * 0.22);
 
     // Soft feathered painterly elliptical ground shadow
     ctx.save();
     ctx.translate(pxX, pxY + tp * 0.14);
-    ctx.scale(1, 0.42);
-    const shRad = tp * 0.46;
+    ctx.scale(1, 0.40);
+    const shRad = tp * 0.44;
     const shGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, shRad);
-    shGrad.addColorStop(0, 'rgba(12, 16, 14, 0.44)');
-    shGrad.addColorStop(0.6, 'rgba(12, 16, 14, 0.24)');
-    shGrad.addColorStop(1, 'rgba(12, 16, 14, 0)');
+    shGrad.addColorStop(0, 'rgba(10, 14, 18, 0.48)');
+    shGrad.addColorStop(0.6, 'rgba(10, 14, 18, 0.26)');
+    shGrad.addColorStop(1, 'rgba(10, 14, 18, 0)');
     ctx.fillStyle = shGrad;
     ctx.beginPath();
     ctx.arc(0, 0, shRad, 0, Math.PI * 2);
@@ -876,15 +1011,15 @@ export class TownRenderer {
     // Soft golden selection halo under player-controlled Justin
     if (npc.id === 'justin' && state.controlMode === 'control') {
       ctx.strokeStyle = 'rgba(255, 226, 142, 0.38)';
-      ctx.lineWidth = 4.5;
+      ctx.lineWidth = 4.2;
       ctx.beginPath();
-      ctx.ellipse(pxX, pxY + tp * 0.15, tp * 0.46, tp * 0.19, 0, 0, Math.PI * 2);
+      ctx.ellipse(pxX, pxY + tp * 0.15, tp * 0.45, tp * 0.18, 0, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.strokeStyle = 'rgba(248, 210, 108, 0.92)';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.7;
       ctx.beginPath();
-      ctx.ellipse(pxX, pxY + tp * 0.15, tp * 0.46, tp * 0.19, 0, 0, Math.PI * 2);
+      ctx.ellipse(pxX, pxY + tp * 0.15, tp * 0.45, tp * 0.18, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -895,14 +1030,14 @@ export class TownRenderer {
     const displayName = npc.id === 'justin'
       ? (state.currentPersona === 'justin' ? 'Justin' : '墨龙')
       : npc.shortName;
-    ctx.font = `800 ${Math.max(10, Math.round(tp * 0.21))}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    const nw = Math.ceil(ctx.measureText(displayName).width + 12);
-    const nh = 16;
+    ctx.font = `800 ${Math.max(9.5, Math.round(tp * 0.20))}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+    const nw = Math.ceil(ctx.measureText(displayName).width + 11);
+    const nh = 15;
     const nx = pxX - nw / 2;
-    const ny = pxY + tp * 0.24;
+    const ny = pxY + tp * 0.22;
 
     roundRectPath(ctx, nx + 0.8, ny + 1.5, nw, nh, 7);
-    ctx.fillStyle = 'rgba(12, 10, 8, 0.34)';
+    ctx.fillStyle = 'rgba(12, 10, 8, 0.36)';
     ctx.fill();
 
     const ng = ctx.createLinearGradient(0, ny, 0, ny + nh);
@@ -910,14 +1045,14 @@ export class TownRenderer {
       ng.addColorStop(0, '#623f20');
       ng.addColorStop(1, '#3d2511');
     } else {
-      ng.addColorStop(0, '#303846');
-      ng.addColorStop(1, '#1d222c');
+      ng.addColorStop(0, '#2e3645');
+      ng.addColorStop(1, '#1b202a');
     }
     roundRectPath(ctx, nx, ny, nw, nh, 7);
     ctx.fillStyle = ng;
     ctx.fill();
     ctx.strokeStyle = npc.id === 'justin' ? '#c99754' : '#161921';
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.15;
     ctx.stroke();
 
     ctx.fillStyle = npc.id === 'justin' ? '#fce6b0' : '#f4ebda';
@@ -927,25 +1062,50 @@ export class TownRenderer {
     ctx.textAlign = 'left';
   }
 
-  drawBubble(ctx, npc, pxX, pxY, tp) {
+  drawBubble(ctx, npc, pxX, pxY, tp, placedRects = [], charRects = []) {
     const label = npc.chatBubble
       ? `💬 ${npc.chatBubble}`
       : (npc.activityIcon ? `${npc.activityIcon} ${npc.activity}` : npc.activity);
     if (!label) return;
 
-    const shortText = label.length > 14 ? label.slice(0, 13) + '…' : label;
-    const fontSize = Math.max(10, Math.round(tp * 0.21));
+    const shortText = label.length > 10 ? label.slice(0, 9) + '…' : label;
+    const fontSize = Math.max(9.5, Math.round(tp * 0.195));
     ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    const padX = 9;
+    const padX = 7.5;
     const tw = Math.ceil(ctx.measureText(shortText).width + padX * 2 + 5);
-    const bh = 23;
-    const sw = Math.round(tp * 1.18);
+    const bh = 20;
+    const sw = Math.round(tp * 1.06);
     const sh = Math.round(sw * (SPRITE_H / SPRITE_W));
-    const bx = pxX - tw / 2;
-    const by = Math.round(pxY - sh - 15);
+
+    const minX = this.camX + 8;
+    const maxX = Math.max(minX, this.camX + this.viewW - tw - 8);
+    let bx = Math.max(minX, Math.min(maxX, Math.round(pxX - tw / 2)));
+    let by = Math.round(pxY - sh - 12);
+
+    const overlaps = (ax, ay, aw, ah, b) => (
+      ax < b.x + b.w + 3 && ax + aw + 3 > b.x && ay < b.y + b.h + 2 && ay + ah + 2 > b.y
+    );
+    const minY = this.camY + 58;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const hitBubble = placedRects.some((r) => overlaps(bx, by, tw, bh, r));
+      const hitOtherChar = charRects.some((r) => r.id !== npc.id && overlaps(bx, by, tw, bh, r));
+      if (!hitBubble && !hitOtherChar) break;
+      const nextY = by - (bh + 4);
+      if (nextY >= minY) {
+        by = nextY;
+      } else {
+        // If near top HUD bar, nudge horizontally away from screen center overlap
+        bx = bx + tw * 0.5 < this.camX + this.viewW * 0.5
+          ? Math.max(minX, bx - 12)
+          : Math.min(maxX, bx + 12);
+        break;
+      }
+    }
+    by = Math.max(minY, by);
+    placedRects.push({ x: bx, y: by, w: tw, h: bh });
 
     // Soft feathered drop shadow behind bubble
-    roundRectPath(ctx, bx + 1.5, by + 2.5, tw, bh, 8);
+    roundRectPath(ctx, bx + 1.2, by + 2, tw, bh, 7);
     ctx.fillStyle = 'rgba(14, 12, 10, 0.24)';
     ctx.fill();
 
@@ -962,34 +1122,35 @@ export class TownRenderer {
       bg.addColorStop(1, '#f0deb9');
     }
 
-    roundRectPath(ctx, bx, by, tw, bh, 8);
+    roundRectPath(ctx, bx, by, tw, bh, 7);
     ctx.fillStyle = bg;
     ctx.fill();
     ctx.strokeStyle = '#6c4423';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     // Subtle inner parchment top sheen
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 1;
-    roundRectPath(ctx, bx + 1.2, by + 1.2, tw - 2.4, bh - 2.4, 6.8);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.lineWidth = 0.9;
+    roundRectPath(ctx, bx + 1.1, by + 1.1, tw - 2.2, bh - 2.2, 6);
     ctx.stroke();
 
-    // Smooth triangular pointer tail seamlessly blending into bubble
+    // Smooth triangular pointer tail clamped cleanly to bubble bottom edge
+    const tailX = Math.max(bx + 9, Math.min(bx + tw - 9, pxX));
     const tailFill = npc.chatBubble ? '#f9ebd0' : (npc.sleeping ? '#d5e0ee' : '#f0deb9');
     ctx.beginPath();
-    ctx.moveTo(pxX - 5, by + bh - 0.5);
-    ctx.lineTo(pxX, by + bh + 5.5);
-    ctx.lineTo(pxX + 5, by + bh - 0.5);
+    ctx.moveTo(tailX - 4.2, by + bh - 0.5);
+    ctx.lineTo(tailX, by + bh + 4.8);
+    ctx.lineTo(tailX + 4.2, by + bh - 0.5);
     ctx.closePath();
     ctx.fillStyle = tailFill;
     ctx.fill();
     ctx.strokeStyle = '#6c4423';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(pxX - 5, by + bh);
-    ctx.lineTo(pxX, by + bh + 5.5);
-    ctx.lineTo(pxX + 5, by + bh);
+    ctx.moveTo(tailX - 4.2, by + bh);
+    ctx.lineTo(tailX, by + bh + 4.8);
+    ctx.lineTo(tailX + 4.2, by + bh);
     ctx.stroke();
 
     // Rounded vertical category accent pill on left edge
@@ -998,7 +1159,7 @@ export class TownRenderer {
       : (npc.activity.includes('训') || npc.activity.includes('沙袋') || npc.activity.includes('纪律')) ? '#b8423c'
       : (npc.activity.includes('监控') || npc.activity.includes('实验')) ? '#3c8ea8'
       : '#5e914d';
-    roundRectPath(ctx, bx + 3.5, by + 4, 3.2, bh - 8, 1.6);
+    roundRectPath(ctx, bx + 3, by + 3.5, 3, bh - 7, 1.5);
     ctx.fillStyle = stripeCol;
     ctx.fill();
 
@@ -1006,14 +1167,14 @@ export class TownRenderer {
     if (npc.tension >= 85 && npc.id !== 'justin') {
       ctx.fillStyle = '#d94848';
       ctx.beginPath();
-      ctx.arc(bx + tw - 6, by + 6, 2.5, 0, Math.PI * 2);
+      ctx.arc(bx + tw - 5.5, by + 5.5, 2.3, 0, Math.PI * 2);
       ctx.fill();
     }
 
     ctx.fillStyle = '#2c1b10';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(shortText, pxX + 2.5, by + bh / 2 + 0.5);
+    ctx.fillText(shortText, bx + tw / 2 + 2, by + bh / 2 + 0.5);
     ctx.textAlign = 'left';
   }
 }

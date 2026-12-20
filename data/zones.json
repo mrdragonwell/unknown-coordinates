@@ -326,7 +326,7 @@
       { "type": "cell_sink", "x": 5, "y": 8, "w": 1, "h": 1, "solid": true, "label": "不锈钢洗手台" },
       { "type": "fire_suppressor", "x": 11, "y": 8, "w": 1, "h": 1, "solid": true, "label": "二氧化碳灭火器与温感喷淋" },
       { "type": "cell_sink", "x": 13, "y": 8, "w": 1, "h": 1, "solid": true, "label": "防火单元洗手台" },
-      { "type": "desk_small", "x": 12, "y": 9, "w": 1, "h": 1, "solid": true, "label": "Nolan 实验笔记台" },
+      { "type": "desk_small", "x": 15, "y": 8, "w": 1, "h": 1, "solid": true, "label": "Nolan 实验笔记台" },
       { "type": "bed_amber", "x": 14, "y": 9, "w": 2, "h": 2, "solid": true, "label": "Nolan 防火单元床" }
     ],
     "waypoints": {
@@ -334,7 +334,7 @@
       "dennis_cell": { "x": 12, "y": 4 },
       "ethan_cell": { "x": 5, "y": 10 },
       "nolan_cell": { "x": 12, "y": 10 },
-      "patrol_north": { "x": 8, "y": 5 },
+      "patrol_north": { "x": 8, "y": 6 },
       "patrol_south": { "x": 9, "y": 9 }
     },
     "exits": [

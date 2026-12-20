@@ -416,7 +416,7 @@ export function buildTileset() {
     return c;
   })();
 
-  // D. Containment Layer Heavy Cold Riveted Steel Bulkhead Wall (noticeably colder/heavier)
+  // D. Containment Layer Heavy Cold Riveted Steel & Stone Bulkhead Wall (cracks, rust drips, armor rivets)
   tiles.wall_facility_steel_top = (() => {
     const { c, ctx } = makeCanvas(64, 64);
     const g = ctx.createLinearGradient(0, 0, 0, 64);
@@ -425,14 +425,24 @@ export function buildTileset() {
     // Heavy overhead ceiling I-beam lip + recessed cold ice-white linear light troffer
     ctx.fillStyle = '#0c1118'; ctx.fillRect(0, 12, 64, 5);
     fillRoundRect(ctx, 14, 15, 36, 3.5, 1.5, 'rgba(176, 224, 255, 0.65)');
-    // Vertical riveted bulkhead steel flange
+    // Subtle concrete stone block seams & hairline cracks
+    ctx.strokeStyle = 'rgba(10, 14, 20, 0.42)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, 48); ctx.lineTo(64, 48); ctx.moveTo(22, 18); ctx.lineTo(22, 31); ctx.stroke();
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.52)'; ctx.lineWidth = 0.85;
+    ctx.beginPath(); ctx.moveTo(41, 43); ctx.lineTo(44, 50); ctx.lineTo(41, 57); ctx.lineTo(43, 62); ctx.stroke();
+    // Vertical riveted bulkhead steel flange + damp rust streak
     ctx.fillStyle = '#18202b'; ctx.fillRect(0, 17, 5, 47); ctx.fillRect(59, 17, 5, 47);
+    const rust = ctx.createLinearGradient(0, 41, 0, 63);
+    rust.addColorStop(0, 'rgba(138, 72, 38, 0.34)'); rust.addColorStop(1, 'rgba(110, 56, 30, 0)');
+    ctx.fillStyle = rust; ctx.fillRect(14, 41, 4, 22); ctx.fillRect(46, 41, 3.5, 18);
     // Brushed horizontal main steel conduit pipe
     const pg = ctx.createLinearGradient(0, 32, 0, 42);
-    pg.addColorStop(0, '#7890a8'); pg.addColorStop(0.45, '#415163'); pg.addColorStop(1, '#1a222c');
+    pg.addColorStop(0, '#8aa2ba'); pg.addColorStop(0.45, '#415163'); pg.addColorStop(1, '#1a222c');
     ctx.fillStyle = pg; ctx.fillRect(0, 32, 64, 9);
-    // Pipe clamp straps
+    // Pipe clamp straps + tiny specular rivets
     ctx.fillStyle = '#141a22'; ctx.fillRect(14, 31, 4, 11); ctx.fillRect(46, 31, 4, 11);
+    ctx.fillStyle = '#7e96ad';
+    ctx.fillRect(15, 33, 2, 1.5); ctx.fillRect(47, 33, 2, 1.5);
     return c;
   })();
   tiles.wall_facility_steel_bot = (() => {
@@ -440,13 +450,22 @@ export function buildTileset() {
     const g = ctx.createLinearGradient(0, 0, 0, 64);
     g.addColorStop(0, '#2c3948'); g.addColorStop(0.72, '#344354'); g.addColorStop(0.76, '#5c728a'); g.addColorStop(0.81, '#171f29'); g.addColorStop(1, '#0f141b');
     ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
-    // Heavy bolted steel armor plate
+    // Heavy bolted steel armor plate with weathered edge highlight
     ctx.fillStyle = '#18202b'; ctx.fillRect(0, 0, 5, 50); ctx.fillRect(59, 0, 5, 50);
-    fillRoundRect(ctx, 7, 5, 50, 39, 3, 'rgba(30, 40, 52, 0.42)', 'rgba(14, 20, 28, 0.65)', 1.5);
-    // Machined corner rivets
-    ctx.fillStyle = '#6c829c';
+    fillRoundRect(ctx, 7, 5, 50, 39, 3, 'rgba(30, 40, 52, 0.44)', 'rgba(14, 20, 28, 0.72)', 1.5);
+    ctx.strokeStyle = 'rgba(155, 184, 212, 0.14)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(9, 6.5); ctx.lineTo(55, 6.5); ctx.stroke();
+    // Hairline stone/concrete fracture & subtle bottom rust/damp staining
+    ctx.strokeStyle = 'rgba(12, 16, 22, 0.56)'; ctx.lineWidth = 0.9;
+    ctx.beginPath(); ctx.moveTo(18, 16); ctx.lineTo(24, 24); ctx.lineTo(21, 32); ctx.lineTo(26, 38); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(24, 24); ctx.lineTo(31, 27); ctx.stroke();
+    const stain = ctx.createLinearGradient(0, 36, 0, 52);
+    stain.addColorStop(0, 'rgba(122, 66, 34, 0)'); stain.addColorStop(1, 'rgba(104, 52, 26, 0.28)');
+    ctx.fillStyle = stain; ctx.fillRect(8, 36, 48, 14);
+    // Machined corner rivets with dark halo & specular glint
     for (const [rx, ry] of [[12, 10], [52, 10], [12, 39], [52, 39]]) {
-      ctx.beginPath(); ctx.arc(rx, ry, 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#121820'; ctx.beginPath(); ctx.arc(rx, ry, 2.1, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#7e95ad'; ctx.beginPath(); ctx.arc(rx - 0.4, ry - 0.4, 1.15, 0, Math.PI * 2); ctx.fill();
     }
     return c;
   })();
@@ -547,7 +566,7 @@ export function buildTileset() {
 /**
  * Draw high-resolution smooth hand-drawn 2D furniture, hero buildings, trees, stalls & ground props
  */
-export function drawProp(ctx, prop, tilePx, timeSec) {
+export function drawProp(ctx, prop, tilePx, timeSec, animState = {}) {
   const x = prop.x * tilePx;
   const y = prop.y * tilePx;
   const w = prop.w * tilePx;
@@ -560,6 +579,52 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
   const softShadow = (sx, sy, sw, sh, rad = 6) => {
     ctx.fillStyle = 'rgba(14, 20, 18, 0.28)';
     fillRoundRect(ctx, sx, sy, sw, sh, rad, 'rgba(14, 20, 18, 0.28)');
+  };
+
+  // Draw a hanging chain with elliptical steel links that sways gently
+  const drawChain = (ax, ay, links, linkLen, swayAmp, swaySpeed, phase = 0, shackle = false) => {
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(Math.sin(timeSec * swaySpeed + phase) * swayAmp);
+    for (let i = 0; i < links; i++) {
+      const ly = i * linkLen;
+      ctx.strokeStyle = i % 2 === 0 ? '#8fa4ba' : '#586a7e';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, ly + linkLen * 0.5, i % 2 === 0 ? 1.8 : 2.3, linkLen * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (shackle) {
+      const endY = links * linkLen + 2.5;
+      ctx.strokeStyle = '#9cb1c7';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(0, endY, 3.6, 0.2, Math.PI * 2 - 0.2);
+      ctx.stroke();
+      ctx.fillStyle = '#2b3440';
+      ctx.fillRect(-1.8, endY - 4.8, 3.6, 2.8);
+    }
+    ctx.restore();
+  };
+
+  // Small analog pressure dial with oscillating needle
+  const drawDial = (dx, dy, r, baseAngle, oscAmp, speed, hot = false) => {
+    ctx.fillStyle = '#202933';
+    ctx.beginPath(); ctx.arc(dx, dy, r + 1.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e7eff7';
+    ctx.beginPath(); ctx.arc(dx, dy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = hot ? '#d44842' : '#40566b';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(dx, dy, r - 1.5, -Math.PI * 0.25, Math.PI * 0.15); ctx.stroke();
+    const ang = baseAngle + Math.sin(timeSec * speed + dx * 0.1) * oscAmp;
+    ctx.strokeStyle = '#cf3935';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy);
+    ctx.lineTo(dx + Math.cos(ang) * (r - 1.3), dy + Math.sin(ang) * (r - 1.3));
+    ctx.stroke();
+    ctx.fillStyle = '#1b222b';
+    ctx.beginPath(); ctx.arc(dx, dy, 1.1, 0, Math.PI * 2); ctx.fill();
   };
 
   switch (prop.type) {
@@ -1199,26 +1264,42 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     }
 
     case 'wall_lamp': {
-      // Recessed architectural warm bunker wall sconce with downward beam lip
-      fillRoundRect(ctx, w / 2 - 9, h / 2 - 11, 18, 22, 4, '#2b2420', '#120e0c', 1.4);
+      // Wrought-iron caged bunker sconce with glass reflection & subtle warm filament flicker
+      const flick = 0.90 + 0.10 * Math.sin(timeSec * 5.2 + prop.x * 1.7);
+      fillRoundRect(ctx, w / 2 - 10, h / 2 - 12, 20, 24, 4, '#24201e', '#0e0b0a', 1.5);
       const lg = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, 10);
-      lg.addColorStop(0, '#fffbe0'); lg.addColorStop(0.65, '#f4c362'); lg.addColorStop(1, '#c4842f');
-      fillRoundRect(ctx, w / 2 - 6, h / 2 - 7, 12, 14, 3, lg, '#4a321c', 1);
+      lg.addColorStop(0, `rgba(255, 251, 224, ${flick.toFixed(2)})`);
+      lg.addColorStop(0.65, '#f2be5c');
+      lg.addColorStop(1, '#a86b24');
+      fillRoundRect(ctx, w / 2 - 6.5, h / 2 - 8, 13, 16, 3, lg, '#4a321c', 1);
+      // Protective iron cage crossbars
+      ctx.strokeStyle = 'rgba(28, 22, 18, 0.72)'; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(w / 2 - 7, h / 2); ctx.lineTo(w / 2 + 7, h / 2);
+      ctx.moveTo(w / 2, h / 2 - 9); ctx.lineTo(w / 2, h / 2 + 9);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(w / 2 - 4, h / 2 - 6, 2.2, 4);
       break;
     }
 
     case 'wall_sign': {
-      // Brushed dark-steel bolted underground sector nameplate
+      // Brushed dark-steel bolted underground sector nameplate with breathing status dot
       const text = prop.text || 'B2 · SEC';
       const sg = ctx.createLinearGradient(0, 12, 0, h - 10);
-      sg.addColorStop(0, '#2e3846'); sg.addColorStop(1, '#1a212b');
-      fillRoundRect(ctx, 6, 13, w - 12, 22, 4, sg, '#6a7d94', 1.3);
-      ctx.fillStyle = '#0d1218';
-      fillRoundRect(ctx, 9, 16, w - 18, 16, 2.5, '#121821');
-      // Corner rivets + subtle teal/amber status dot
-      ctx.fillStyle = text.startsWith('B2') ? '#58deff' : '#f2c15a';
-      ctx.beginPath(); ctx.arc(15, 24, 2.3, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#d7e4f2';
+      sg.addColorStop(0, '#364252'); sg.addColorStop(1, '#1a212b');
+      fillRoundRect(ctx, 6, 13, w - 12, 22, 4, sg, '#7488a1', 1.3);
+      fillRoundRect(ctx, 9, 16, w - 18, 16, 2.5, '#0f151d');
+      const ledA = 0.65 + 0.35 * Math.sin(timeSec * 2.8 + prop.x);
+      ctx.fillStyle = text.startsWith('B2')
+        ? `rgba(88, 222, 255, ${ledA.toFixed(2)})`
+        : `rgba(242, 193, 90, ${ledA.toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(15, 24, 2.4, 0, Math.PI * 2); ctx.fill();
+      // Corner rivets
+      ctx.fillStyle = '#8fa4ba';
+      for (const [rx, ry] of [[8.5, 15.5], [w - 8.5, 15.5], [8.5, 32.5], [w - 8.5, 32.5]]) {
+        ctx.beginPath(); ctx.arc(rx, ry, 1.0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = '#dde8f5';
       ctx.font = `800 ${Math.max(9, Math.round(9.5 * s))}px ui-monospace, Menlo, monospace`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(text, w / 2 + 4, 24.5);
@@ -1227,48 +1308,82 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     }
 
     case 'wall_vent': {
-      // Recessed industrial HVAC wall exhaust grille
+      // Recessed industrial HVAC wall exhaust grille with corner screws & drifting mist cue
       fillRoundRect(ctx, 8, 11, w - 16, 26, 3, '#1f2732', '#0f141b', 1.5);
-      fillRoundRect(ctx, 11, 14, w - 22, 20, 2, '#10151c');
-      ctx.strokeStyle = '#56687d'; ctx.lineWidth = 1.6;
+      fillRoundRect(ctx, 11, 14, w - 22, 20, 2, '#0c1117');
+      ctx.strokeStyle = '#5e728a'; ctx.lineWidth = 1.6;
       for (let vy = 17; vy <= 31; vy += 4.5) {
         ctx.beginPath(); ctx.moveTo(12, vy); ctx.lineTo(w - 12, vy); ctx.stroke();
       }
+      const drift = (timeSec * 8) % 10;
+      ctx.strokeStyle = `rgba(182, 224, 250, ${(0.20 * (1 - drift / 10)).toFixed(2)})`;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(17, 36 + drift * 0.4); ctx.quadraticCurveTo(20, 40 + drift * 0.5, 18, 43 + drift * 0.6);
+      ctx.moveTo(w - 17, 35 + ((drift + 4) % 10) * 0.4); ctx.lineTo(w - 16, 42 + ((drift + 4) % 10) * 0.5);
+      ctx.stroke();
       break;
     }
 
     case 'wall_pipes': {
-      // Continuous overhead brushed-stainless & dark-iron manifold conduits with shutoff valves & dial gauges
-      const pg1 = ctx.createLinearGradient(0, 6, 0, 13);
-      pg1.addColorStop(0, '#8ca4bd'); pg1.addColorStop(0.5, '#4e6175'); pg1.addColorStop(1, '#202a36');
-      ctx.fillStyle = pg1; ctx.fillRect(0, 6, w, 7);
+      // Continuous overhead brushed-stainless & iron manifold conduits with rust streaks, valves & oscillating pressure dials
+      const pg1 = ctx.createLinearGradient(0, 6, 0, 14);
+      pg1.addColorStop(0, '#9cb4cc'); pg1.addColorStop(0.42, '#53677c'); pg1.addColorStop(1, '#1d2631');
+      ctx.fillStyle = pg1; ctx.fillRect(0, 6, w, 8);
 
-      const pg2 = ctx.createLinearGradient(0, 17, 0, 22);
-      pg2.addColorStop(0, '#62768c'); pg2.addColorStop(0.5, '#374657'); pg2.addColorStop(1, '#19212b');
-      ctx.fillStyle = pg2; ctx.fillRect(0, 17, w, 5);
+      const pg2 = ctx.createLinearGradient(0, 17, 0, 23);
+      pg2.addColorStop(0, '#6e8399'); pg2.addColorStop(0.45, '#3b4b5e'); pg2.addColorStop(1, '#171f28');
+      ctx.fillStyle = pg2; ctx.fillRect(0, 17, w, 6);
+
+      // Subtle glossy specular streak along main upper pipe
+      ctx.fillStyle = 'rgba(232, 245, 255, 0.28)';
+      ctx.fillRect(0, 7.5, w, 1.5);
+
+      const activeFlow = animState.isCollecting || animState.isMonitoring;
+      if (activeFlow) {
+        ctx.strokeStyle = 'rgba(104, 224, 255, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([8, 12]);
+        ctx.lineDashOffset = -timeSec * 22;
+        ctx.beginPath(); ctx.moveTo(0, 20); ctx.lineTo(w, 20); ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
       for (let px = tilePx * 0.8; px < w - tilePx * 0.6; px += tilePx * 2.5) {
-        // Flanged pipe collar clamp
-        fillRoundRect(ctx, px - 3, 4, 6, 20, 1.5, '#1d2530', '#607388', 1);
-        // Alternating red valve wheel or circular pressure gauge
+        // Flanged pipe collar clamp + tiny rust drip underneath
+        const rg = ctx.createLinearGradient(0, 22, 0, 34);
+        rg.addColorStop(0, 'rgba(142, 72, 36, 0.42)'); rg.addColorStop(1, 'rgba(120, 60, 28, 0)');
+        ctx.fillStyle = rg; ctx.fillRect(px - 2, 22, 4, 12);
+        fillRoundRect(ctx, px - 3.5, 4, 7, 21, 1.5, '#1d2530', '#697d94', 1);
+        ctx.fillStyle = '#8fa6bd';
+        ctx.fillRect(px - 1.5, 6, 3, 1.4); ctx.fillRect(px - 1.5, 21, 3, 1.4);
+
+        // Alternating red spoke valve wheel or live oscillating pressure dial
         if (Math.round(px / tilePx) % 2 === 0) {
           ctx.fillStyle = '#c43d39';
-          ctx.beginPath(); ctx.arc(px + 14, 15, 5.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(px + 14, 15, 5.8, 0, Math.PI * 2); ctx.fill();
           ctx.strokeStyle = '#471513'; ctx.lineWidth = 1.2; ctx.stroke();
-          ctx.fillStyle = '#e8ecf2'; ctx.beginPath(); ctx.arc(px + 14, 15, 1.8, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#751c19'; ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(px + 10, 15); ctx.lineTo(px + 18, 15);
+          ctx.moveTo(px + 14, 11); ctx.lineTo(px + 14, 19);
+          ctx.stroke();
+          ctx.fillStyle = '#e8ecf2'; ctx.beginPath(); ctx.arc(px + 14, 15, 1.7, 0, Math.PI * 2); ctx.fill();
         } else {
-          ctx.fillStyle = '#e6eef7';
-          ctx.beginPath(); ctx.arc(px + 14, 15, 5.5, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = '#242e3b'; ctx.lineWidth = 1.5; ctx.stroke();
-          ctx.strokeStyle = '#c93c38'; ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.moveTo(px + 14, 15); ctx.lineTo(px + 17.5, 12.5); ctx.stroke();
+          drawDial(
+            px + 14, 15, 5.8,
+            activeFlow ? -0.35 : -1.15,
+            activeFlow ? 0.55 : 0.08,
+            activeFlow ? 3.8 : 0.9,
+            animState.hasSessionOverload || (animState.dennisTension || 0) >= 65
+          );
         }
       }
       break;
     }
 
     case 'monitor_wall': {
-      // Living Quarters 4-screen wall-mounted facility CCTV surveillance wall (constant reminder of bunker control)
+      // Living Quarters 4-screen wall-mounted facility CCTV surveillance wall
       softShadow(4, 10, w - 6, h - 8, 5);
       fillRoundRect(ctx, 4, 4, w - 8, h - 8, 5, '#1b222c', '#0d1117', 1.8);
       const count = 4;
@@ -1281,13 +1396,11 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
         const sg = ctx.createLinearGradient(mx, 9, mx, 9 + sh);
         sg.addColorStop(0, '#183f54'); sg.addColorStop(1, '#0d2230');
         fillRoundRect(ctx, mx, 9, sw, sh, 2.5, sg, '#3b586e', 1);
-        // Subtle monochrome surveillance corridor silhouette & scanline
         ctx.fillStyle = 'rgba(126, 224, 248, 0.22)';
         ctx.fillRect(mx + 4, 18, sw - 8, sh - 12);
         const scanY = 11 + ((timeSec * 14 + i * 7) % (sh - 4));
-        ctx.fillStyle = 'rgba(152, 240, 255, 0.32)';
+        ctx.fillStyle = 'rgba(152, 240, 255, 0.34)';
         ctx.fillRect(mx + 2, scanY, sw - 4, 1.5);
-        // Tiny label + blinking red REC pip
         ctx.fillStyle = '#9be8ff';
         ctx.font = `700 ${Math.max(7, Math.round(7.5 * s))}px monospace`;
         ctx.fillText(camLabels[i], mx + 3, 16);
@@ -1310,115 +1423,147 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     }
 
     case 'wall_timer': {
-      // Training Ground wall-mounted glowing LED round timer & rep counter
-      fillRoundRect(ctx, 6, 8, w - 12, h - 14, 5, '#151a22', '#4c5b6e', 1.6);
-      fillRoundRect(ctx, 10, 12, w - 20, h - 22, 3, '#0a0e13');
-      const sec = 59 - (Math.floor(timeSec) % 60);
-      const disp = `02:${String(sec).padStart(2, '0')}`;
-      ctx.fillStyle = '#ff4c44';
-      ctx.font = `900 ${Math.max(12, Math.round(13 * s))}px ui-monospace, Menlo, monospace`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(disp, w * 0.42, h / 2 + 1);
-      ctx.fillStyle = '#f5b841';
-      ctx.font = `800 ${Math.max(9, Math.round(9 * s))}px monospace`;
-      ctx.fillText('R4', w * 0.78, h / 2 + 1);
+      // Training Ground LED round timer linked to active training state (idle = dim STBY)
+      const active = !!animState.isTraining;
+      fillRoundRect(ctx, 6, 8, w - 12, h - 14, 5, '#151a22', '#4f6075', 1.6);
+      fillRoundRect(ctx, 10, 12, w - 20, h - 22, 3, '#080c11');
+      if (active) {
+        const sec = 59 - (Math.floor(timeSec) % 60);
+        const disp = `02:${String(sec).padStart(2, '0')}`;
+        ctx.fillStyle = '#ff5449';
+        ctx.font = `900 ${Math.max(12, Math.round(13 * s))}px ui-monospace, Menlo, monospace`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(disp, w * 0.42, h / 2 + 1);
+        ctx.fillStyle = '#f5b841';
+        ctx.font = `800 ${Math.max(9, Math.round(9 * s))}px monospace`;
+        ctx.fillText('R4', w * 0.78, h / 2 + 1);
+      } else {
+        const dimA = 0.42 + 0.25 * Math.sin(timeSec * 1.8);
+        ctx.fillStyle = `rgba(245, 184, 65, ${dimA.toFixed(2)})`;
+        ctx.font = `800 ${Math.max(10, Math.round(10.5 * s))}px ui-monospace, Menlo, monospace`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('--:--', w * 0.42, h / 2 + 1);
+        ctx.fillStyle = 'rgba(130, 152, 178, 0.7)';
+        ctx.font = `700 ${Math.max(7.5, Math.round(7.5 * s))}px monospace`;
+        ctx.fillText('IDLE', w * 0.77, h / 2 + 1);
+      }
       ctx.textAlign = 'left';
       break;
     }
 
     case 'corridor_guide': {
-      // Containment Wing recessed central steel walkway with specular ceiling reflections & amber guide trim
+      // Containment Wing recessed central steel walkway with specular reflections, scuffs & amber trim
       const cg = ctx.createLinearGradient(0, 0, w, 0);
-      cg.addColorStop(0, '#1b232e'); cg.addColorStop(0.14, '#2d3948');
-      cg.addColorStop(0.5, '#384759'); cg.addColorStop(0.86, '#2d3948'); cg.addColorStop(1, '#1b232e');
+      cg.addColorStop(0, '#18202b'); cg.addColorStop(0.14, '#2a3645');
+      cg.addColorStop(0.5, '#374659'); cg.addColorStop(0.86, '#2a3645'); cg.addColorStop(1, '#18202b');
       fillRoundRect(ctx, 2, 0, w - 4, h, 4, cg);
-      // Muted amber-slate guide strips along both edges
-      ctx.fillStyle = 'rgba(214, 158, 62, 0.42)';
+      ctx.fillStyle = 'rgba(214, 158, 62, 0.45)';
       ctx.fillRect(5, 4, 3, h - 8);
       ctx.fillRect(w - 8, 4, 3, h - 8);
-      // Overhead cold light reflection bands across steel walkway panels
+      // Hairline floor plate joints + corner bolts
       for (let ry = tilePx * 0.8; ry < h - 12; ry += tilePx * 2.1) {
         const rg = ctx.createRadialGradient(w / 2, ry, 4, w / 2, ry, w * 0.72);
-        rg.addColorStop(0, 'rgba(182, 224, 255, 0.17)');
+        rg.addColorStop(0, 'rgba(182, 224, 255, 0.16)');
         rg.addColorStop(1, 'rgba(182, 224, 255, 0)');
         ctx.fillStyle = rg;
         ctx.fillRect(6, ry - 24, w - 12, 48);
-        ctx.strokeStyle = 'rgba(16, 22, 30, 0.55)'; ctx.lineWidth = 1.2;
+        ctx.strokeStyle = 'rgba(14, 20, 28, 0.62)'; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.moveTo(8, ry + 26); ctx.lineTo(w - 8, ry + 26); ctx.stroke();
+        ctx.fillStyle = '#5c718a';
+        ctx.fillRect(10, ry + 22, 2.5, 2.5); ctx.fillRect(w - 12.5, ry + 22, 2.5, 2.5);
       }
       break;
     }
 
     case 'hazard_stripe': {
-      // Worn diagonal industrial yellow-and-black caution floor marking
+      // Worn diagonal industrial yellow-and-black caution floor marking with boot scuff marks
       ctx.save();
       roundRectPath(ctx, 2, h * 0.34, w - 4, h * 0.32, 3);
       ctx.clip();
       ctx.fillStyle = '#1b2026';
       ctx.fillRect(2, h * 0.34, w - 4, h * 0.32);
-      ctx.fillStyle = 'rgba(224, 172, 48, 0.82)';
+      ctx.fillStyle = 'rgba(224, 172, 48, 0.80)';
       for (let sx = -h; sx < w + h; sx += 18) {
         ctx.beginPath();
         ctx.moveTo(sx, h * 0.34); ctx.lineTo(sx + 9, h * 0.34);
         ctx.lineTo(sx + 1, h * 0.66); ctx.lineTo(sx - 8, h * 0.66);
         ctx.closePath(); ctx.fill();
       }
+      // Subtle distressed scuff patches
+      ctx.fillStyle = 'rgba(22, 28, 34, 0.38)';
+      ctx.fillRect(w * 0.22, h * 0.38, 12, 5);
+      ctx.fillRect(w * 0.66, h * 0.50, 18, 6);
       ctx.restore();
-      fillRoundRect(ctx, 2, h * 0.34, w - 4, h * 0.32, 3, null, 'rgba(14, 18, 24, 0.7)', 1.2);
+      fillRoundRect(ctx, 2, h * 0.34, w - 4, h * 0.32, 3, null, 'rgba(14, 18, 24, 0.72)', 1.2);
       break;
     }
 
     case 'floor_drain': {
-      // Recessed brushed-stainless clinical/industrial floor drain grate
       fillRoundRect(ctx, 11, 11, w - 22, h - 22, 4, '#242e3a', '#596d82', 1.4);
       ctx.fillStyle = '#0d1218';
       for (let dy = 15; dy < h - 15; dy += 5) {
         ctx.fillRect(15, dy, w - 30, 2.5);
       }
+      // Faint damp ring around drain
+      ctx.strokeStyle = 'rgba(92, 130, 158, 0.25)'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(9.5, 9.5, w - 19, h - 19);
       break;
     }
 
     case 'floor_wear': {
-      // Subtle organic traffic wear scuffs and patina marks on floor
       const wg = ctx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, Math.max(w, h) * 0.48);
-      wg.addColorStop(0, 'rgba(18, 22, 28, 0.18)');
-      wg.addColorStop(1, 'rgba(18, 22, 28, 0)');
+      wg.addColorStop(0, 'rgba(16, 20, 26, 0.26)');
+      wg.addColorStop(1, 'rgba(16, 20, 26, 0)');
       ctx.fillStyle = wg;
       ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w * 0.46, h * 0.38, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = 'rgba(16, 20, 26, 0.18)'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(w * 0.25, h * 0.45); ctx.quadraticCurveTo(w * 0.48, h * 0.35, w * 0.68, h * 0.56); ctx.stroke();
+      ctx.strokeStyle = 'rgba(14, 18, 24, 0.28)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(w * 0.22, h * 0.42); ctx.quadraticCurveTo(w * 0.48, h * 0.34, w * 0.72, h * 0.56); ctx.stroke();
+      ctx.strokeStyle = 'rgba(155, 178, 204, 0.14)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(w * 0.32, h * 0.62); ctx.lineTo(w * 0.58, h * 0.48); ctx.stroke();
       break;
     }
 
     case 'floor_conduit': {
-      // Heavy ribbed floor cable/tubing channel routing between extraction/lab equipment, console & tanks
+      // Heavy ribbed floor cable/tubing channel with animated glowing fluid tracer when active
       const midY = h * 0.52;
       const midX = w * 0.46;
-      // Dark steel floor channel bed
-      ctx.strokeStyle = '#18202a'; ctx.lineWidth = 11; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      const active = !!animState.isCollecting || !!animState.isMonitoring;
+      ctx.strokeStyle = '#18202a'; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(w * 0.14, midY); ctx.lineTo(w * 0.86, midY);
       ctx.moveTo(midX, 8); ctx.lineTo(midX, h - 10);
       ctx.stroke();
-      // Braided metallic conduit hose
-      ctx.strokeStyle = '#53677d'; ctx.lineWidth = 6.5;
+      ctx.strokeStyle = '#53677d'; ctx.lineWidth = 7;
       ctx.beginPath();
       ctx.moveTo(w * 0.14, midY); ctx.lineTo(w * 0.86, midY);
       ctx.moveTo(midX, 8); ctx.lineTo(midX, h - 10);
       ctx.stroke();
-      // Glowing amber/cyan fluid & telemetry tracer lines running alongside
-      ctx.strokeStyle = 'rgba(88, 222, 255, 0.65)'; ctx.lineWidth = 2;
+      // Transparent cyan telemetry conduit line
+      ctx.strokeStyle = active ? 'rgba(98, 232, 255, 0.85)' : 'rgba(88, 198, 228, 0.40)';
+      ctx.lineWidth = 2.2;
+      if (active) {
+        ctx.setLineDash([7, 8]);
+        ctx.lineDashOffset = -timeSec * 34;
+      }
       ctx.beginPath();
       ctx.moveTo(w * 0.14, midY - 3); ctx.lineTo(w * 0.86, midY - 3);
       ctx.moveTo(midX - 3, 8); ctx.lineTo(midX - 3, h - 10);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(242, 184, 75, 0.68)'; ctx.lineWidth = 1.8;
+      // Golden essence return conduit line (chair -> tanks)
+      ctx.strokeStyle = animState.isCollecting ? 'rgba(255, 206, 98, 0.92)' : 'rgba(220, 168, 68, 0.36)';
+      ctx.lineWidth = 2.2;
+      if (animState.isCollecting) {
+        ctx.setLineDash([6, 7]);
+        ctx.lineDashOffset = -timeSec * 40;
+      }
       ctx.beginPath();
       ctx.moveTo(w * 0.42, midY + 3); ctx.lineTo(w * 0.86, midY + 3);
       ctx.stroke();
-      // Bolted floor clamp plates
+      ctx.setLineDash([]);
       for (const [cx, cy] of [[w * 0.28, midY], [w * 0.68, midY], [midX, h * 0.25]]) {
-        fillRoundRect(ctx, cx - 5, cy - 6, 10, 12, 2, '#323e4d', '#141a22', 1.2);
+        fillRoundRect(ctx, cx - 5.5, cy - 6.5, 11, 13, 2, '#323e4d', '#141a22', 1.2);
+        ctx.fillStyle = '#8fa4ba';
+        ctx.fillRect(cx - 3.5, cy - 4.5, 1.8, 1.8); ctx.fillRect(cx + 1.8, cy + 2.8, 1.8, 1.8);
       }
       break;
     }
@@ -1450,14 +1595,13 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     case 'cell_zone_ethan':
     case 'cell_zone_nolan': {
       const cfg = {
-        cell_zone_jason: ['rgba(184, 56, 56, 0.14)', '#cf5151', '01 · JASON · 加固', true],
-        cell_zone_dennis: ['rgba(58, 206, 240, 0.14)', '#50d8f8', '02 · DENNIS · 绝缘', false],
-        cell_zone_ethan: ['rgba(132, 150, 224, 0.15)', '#9aa8e6', '03 · ETHAN · 符文', true],
-        cell_zone_nolan: ['rgba(232, 148, 84, 0.16)', '#ed9047', '04 · NOLAN · 防火', false]
+        cell_zone_jason: ['rgba(184, 56, 56, 0.14)', '#cf5151', '01 · JASON · 加固', true, 'C-01'],
+        cell_zone_dennis: ['rgba(58, 206, 240, 0.14)', '#50d8f8', '02 · DENNIS · 绝缘', false, 'C-02'],
+        cell_zone_ethan: ['rgba(132, 150, 224, 0.15)', '#9aa8e6', '03 · ETHAN · 符文', true, 'C-03'],
+        cell_zone_nolan: ['rgba(232, 148, 84, 0.16)', '#ed9047', '04 · NOLAN · 防火', false, 'C-04']
       }[prop.type];
 
       if (prop.type === 'cell_zone_nolan') {
-        // Pale ceramic refractory fireproof thermal floor tiles inside Nolan's cell
         fillRoundRect(ctx, 2, 2, w - 4, h - 4, 6, 'rgba(134, 128, 122, 0.24)', cfg[1], 1.8);
         ctx.strokeStyle = 'rgba(210, 195, 178, 0.18)'; ctx.lineWidth = 1;
         for (let tx = tilePx; tx < w - 4; tx += tilePx * 0.5) {
@@ -1466,22 +1610,43 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
         for (let ty = tilePx * 0.5; ty < h - 4; ty += tilePx * 0.5) {
           ctx.beginPath(); ctx.moveTo(4, ty); ctx.lineTo(w - 4, ty); ctx.stroke();
         }
-        // Subtle heat scorch mark near center
-        const sc = ctx.createRadialGradient(w * 0.42, h * 0.65, 2, w * 0.42, h * 0.65, 22);
-        sc.addColorStop(0, 'rgba(28, 18, 14, 0.36)'); sc.addColorStop(1, 'rgba(28, 18, 14, 0)');
-        ctx.fillStyle = sc; ctx.beginPath(); ctx.arc(w * 0.42, h * 0.65, 22, 0, Math.PI * 2); ctx.fill();
+        // Subtle heat scorch + crack near center
+        const sc = ctx.createRadialGradient(w * 0.42, h * 0.65, 2, w * 0.42, h * 0.65, 24);
+        sc.addColorStop(0, 'rgba(28, 18, 14, 0.40)'); sc.addColorStop(1, 'rgba(28, 18, 14, 0)');
+        ctx.fillStyle = sc; ctx.beginPath(); ctx.arc(w * 0.42, h * 0.65, 24, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(20, 16, 14, 0.50)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(w * 0.34, h * 0.56); ctx.lineTo(w * 0.41, h * 0.64); ctx.lineTo(w * 0.48, h * 0.61); ctx.stroke();
       } else {
         fillRoundRect(ctx, 2, 2, w - 4, h - 4, 6, cfg[0], cfg[1], 1.8);
       }
 
+      // Subtle dungeon stone/concrete hairline fractures inside every cell
+      ctx.strokeStyle = 'rgba(12, 16, 22, 0.42)'; ctx.lineWidth = 1;
+      const fx = cfg[3] ? w * 0.52 : w * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(fx, 10); ctx.lineTo(fx + 9, 26); ctx.lineTo(fx + 3, 40);
+      ctx.moveTo(fx + 9, 26); ctx.lineTo(fx + 22, 30);
+      ctx.stroke();
+
+      // Wall/floor iron mounting ring + gently swaying restraint chain & shackle near inner wall
+      const ringX = cfg[3] ? 16 : w - 16;
+      const ringY = 14;
+      fillRoundRect(ctx, ringX - 6, ringY - 6, 12, 12, 2.5, '#2b3542', '#64768c', 1.1);
+      ctx.strokeStyle = '#9db1c7'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(ringX, ringY, 3.6, 0, Math.PI * 2); ctx.stroke();
+      const tens = animState.cellTension?.[cfg[4]] ?? 0;
+      const swaySpeed = tens >= 60 ? 2.4 : 1.1;
+      const swayAmp = tens >= 60 ? 0.14 : 0.06;
+      drawChain(ringX, ringY + 3, 4, 5.5, swayAmp, swaySpeed, prop.y, true);
+
       if (prop.type === 'cell_zone_ethan') {
-        // Intricate etched silver-indigo arcane suppression rune circle visible right from corridor!
+        // Pulsing etched silver-indigo arcane suppression rune circle
         const rcx = w * 0.74; const rcy = h * 0.56; const rr = tilePx * 0.82;
-        ctx.strokeStyle = 'rgba(164, 182, 248, 0.52)'; ctx.lineWidth = 1.6;
+        const rPulse = 0.42 + 0.18 * Math.sin(timeSec * 2.2);
+        ctx.strokeStyle = `rgba(164, 182, 248, ${rPulse.toFixed(2)})`; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.arc(rcx, rcy, rr, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = 'rgba(164, 182, 248, 0.34)'; ctx.lineWidth = 1.2;
+        ctx.strokeStyle = `rgba(164, 182, 248, ${(rPulse * 0.7).toFixed(2)})`; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.arc(rcx, rcy, rr * 0.72, 0, Math.PI * 2); ctx.stroke();
-        // Inscribed hexagram/ward lines & cardinal rune glyphs
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
           const a1 = (k * Math.PI) / 3;
@@ -1490,7 +1655,7 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
           ctx.lineTo(rcx + Math.cos(a2) * rr * 0.72, rcy + Math.sin(a2) * rr * 0.72);
         }
         ctx.stroke();
-        ctx.fillStyle = 'rgba(185, 202, 255, 0.72)';
+        ctx.fillStyle = `rgba(195, 212, 255, ${(0.55 + 0.25 * Math.sin(timeSec * 3.1)).toFixed(2)})`;
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI) / 4;
           ctx.beginPath(); ctx.arc(rcx + Math.cos(a) * rr * 0.86, rcy + Math.sin(a) * rr * 0.86, 2, 0, Math.PI * 2); ctx.fill();
@@ -1498,19 +1663,27 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
       }
 
       if (prop.type === 'cell_zone_jason') {
-        // Reinforced steel tie-down floor anchor plates
-        for (const [ax, ay] of [[w * 0.72, h * 0.35], [w * 0.72, h * 0.76]]) {
-          fillRoundRect(ctx, ax - 7, ay - 7, 14, 14, 2, '#2d3745', '#68798f', 1.2);
-          ctx.strokeStyle = '#9aaec4'; ctx.lineWidth = 1.6;
-          ctx.beginPath(); ctx.arc(ax, ay, 3.5, 0, Math.PI * 2); ctx.stroke();
+        // Reinforced bolted steel floor tie-down anchor plates with short shackle chain
+        for (const [ax, ay] of [[w * 0.72, h * 0.34], [w * 0.72, h * 0.76]]) {
+          fillRoundRect(ctx, ax - 7.5, ay - 7.5, 15, 15, 2.5, '#2b3543', '#6e8199', 1.2);
+          ctx.fillStyle = '#8aa0b8';
+          ctx.fillRect(ax - 5.5, ay - 5.5, 1.8, 1.8); ctx.fillRect(ax + 3.8, ay + 3.8, 1.8, 1.8);
+          ctx.strokeStyle = '#a8bdd4'; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(ax, ay, 3.8, 0, Math.PI * 2); ctx.stroke();
         }
+        drawChain(w * 0.72, h * 0.34 + 3, 2, 5, 0.08, 1.2, 1.1, true);
       }
 
-      // Corridor-facing cell sector badge at unobstructed bottom corner (never overlaps top-wall sinks/panels/extinguisher!)
+      if (prop.type === 'cell_zone_nolan') {
+        // Second subtle thermal restraint ring along far right wall
+        drawChain(w - 16, h * 0.42, 3, 5, 0.07, 1.0, 2.1, true);
+      }
+
+      // Corridor-facing cell sector badge at unobstructed bottom corner
       const bw = 114 * s;
       const bx = cfg[3] ? w - bw - 8 : 8;
       const by = h - 25;
-      fillRoundRect(ctx, bx, by, bw, 19, 4, 'rgba(14, 20, 29, 0.90)', cfg[1], 1.3);
+      fillRoundRect(ctx, bx, by, bw, 19, 4, 'rgba(14, 20, 29, 0.92)', cfg[1], 1.3);
       ctx.fillStyle = '#ebf2fa';
       ctx.font = `800 ${Math.max(9.5, Math.round(9.5 * s))}px sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1520,285 +1693,431 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     }
 
     case 'glass_wall_v': {
-      // Heavy bolted steel observation bulkhead with reinforced tinted security glass & cell code plaque
-      softShadow(16, 4, 20, h, 3);
-      // Thick steel structural pillars top & bottom
-      fillRoundRect(ctx, 11, 0, 26, h, 3, '#222c38', '#0e131a', 1.6);
+      // Sleeker bolted steel observation bulkhead (never swallows corridor NPCs), rust drips & state-linked lock LED
+      softShadow(17, 4, 16, h, 3);
+      fillRoundRect(ctx, 14, 0, 20, h, 3, '#222c38', '#0e131a', 1.6);
+      // Slight rust streaks along bulkhead seams
+      const rGrad = ctx.createLinearGradient(0, 18, 0, 42);
+      rGrad.addColorStop(0, 'rgba(145, 76, 38, 0.36)'); rGrad.addColorStop(1, 'rgba(120, 62, 30, 0)');
+      ctx.fillStyle = rGrad; ctx.fillRect(15, 18, 3, 24);
       // Tinted armored glass viewing window
-      const gg = ctx.createLinearGradient(15, 0, 33, 0);
-      gg.addColorStop(0, '#2a4559'); gg.addColorStop(0.35, '#6cb9de'); gg.addColorStop(0.6, '#c7f0ff'); gg.addColorStop(1, '#263c4f');
-      fillRoundRect(ctx, 16, 6, 16, h - 12, 2, gg, '#141e29', 1.2);
-      // Diagonal glass glare reflection & horizontal steel mullions
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-      ctx.beginPath(); ctx.moveTo(17, 22); ctx.lineTo(31, 12); ctx.lineTo(31, 20); ctx.lineTo(17, 30); ctx.closePath(); ctx.fill();
+      const gg = ctx.createLinearGradient(18, 0, 30, 0);
+      gg.addColorStop(0, '#2a4559'); gg.addColorStop(0.35, '#72c2e8'); gg.addColorStop(0.62, '#d4f4ff'); gg.addColorStop(1, '#263c4f');
+      fillRoundRect(ctx, 18, 6, 12, h - 12, 2, gg, '#141e29', 1.2);
+      // Double diagonal glass glare reflections + armored wire mesh hints
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+      ctx.beginPath(); ctx.moveTo(19, 24); ctx.lineTo(29, 14); ctx.lineTo(29, 20); ctx.lineTo(19, 30); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.beginPath(); ctx.moveTo(19, h - 28); ctx.lineTo(29, h - 38); ctx.lineTo(29, h - 33); ctx.lineTo(19, h - 23); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#1b2430';
       for (let my = tilePx; my < h - 8; my += tilePx) {
-        ctx.fillRect(12, my - 3, 24, 6);
+        ctx.fillRect(14, my - 3, 20, 6);
+        ctx.fillStyle = '#7e93ab';
+        ctx.fillRect(15.5, my - 1.5, 2, 2); ctx.fillRect(30.5, my - 1.5, 2, 2);
+        ctx.fillStyle = '#1b2430';
       }
-      // Numbered cell code plaque + red/amber electronic lock LED
+      // Numbered cell code plaque
       if (prop.code) {
-        fillRoundRect(ctx, 10, 4, 28, 14, 2.5, '#151c26', '#72879e', 1);
-        ctx.fillStyle = '#e8f1fa';
+        fillRoundRect(ctx, 11, 4, 26, 14, 2.5, '#151c26', '#72879e', 1.1);
+        ctx.fillStyle = '#ebf3fc';
         ctx.font = `800 ${Math.max(8, Math.round(8 * s))}px monospace`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(prop.code, 24, 11.5);
         ctx.textAlign = 'left';
       }
-      ctx.fillStyle = Math.floor(timeSec * 1.4) % 2 === 0 ? '#e85d56' : '#f2b84b';
-      ctx.beginPath(); ctx.arc(24, h - 10, 2.6, 0, Math.PI * 2); ctx.fill();
+      // State-linked electronic access LED (green aftercare, cyan idle, pulsing amber engaged, crimson high tension/overload)
+      const tens = animState.cellTension?.[prop.code] ?? 0;
+      const lockSt = animState.cellLockState?.[prop.code] || 'IDLE';
+      const blinkFast = Math.sin(timeSec * 6.5) > 0;
+      const ledCol = (lockSt === 'OVERLOAD' || tens >= 65)
+        ? (blinkFast ? '#ff4a44' : '#7a1c19')
+        : lockSt === 'AFTERCARE' ? '#58e396'
+        : (lockSt === 'ENGAGED' || lockSt === 'PEAK') ? (Math.sin(timeSec * 3.5) > 0 ? '#f5b841' : '#8a621c')
+        : (Math.sin(timeSec * 1.4 + prop.y) > 0 ? '#58deff' : '#2a6f8a');
+      ctx.fillStyle = ledCol;
+      ctx.beginPath(); ctx.arc(24, h - 10, 2.9, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.7; ctx.stroke();
       break;
     }
 
     case 'cell_door_v': {
-      // Heavy sliding steel cell doorway threshold & electronic keypad lock
-      fillRoundRect(ctx, 12, 2, 24, h - 4, 3, '#2a3542', '#121820', 1.4);
-      ctx.fillStyle = '#161c24'; ctx.fillRect(21, 4, 6, h - 8);
-      // Door jamb top/bottom bumper & glowing keypad status light
-      fillRoundRect(ctx, 10, 2, 28, 8, 2, '#3e4e61', '#141a22', 1.2);
-      fillRoundRect(ctx, 10, h - 10, 28, 8, 2, '#3e4e61', '#141a22', 1.2);
-      ctx.fillStyle = '#5ee39a';
-      ctx.beginPath(); ctx.arc(32, 6, 2.2, 0, Math.PI * 2); ctx.fill();
+      // Heavy sliding steel cell doorway with iron grating bars, deadbolt lock & color-changing access keypad
+      fillRoundRect(ctx, 13, 2, 22, h - 4, 3, '#283340', '#11171f', 1.4);
+      ctx.fillStyle = '#141a22'; ctx.fillRect(19, 6, 10, h - 12);
+      // Horizontal iron security bars inside door frame
+      ctx.strokeStyle = '#6f849c'; ctx.lineWidth = 1.5;
+      for (let by = 12; by < h - 10; by += 7) {
+        ctx.beginPath(); ctx.moveTo(18, by); ctx.lineTo(30, by); ctx.stroke();
+      }
+      // Top/bottom steel jambs + heavy brass/iron padlock body
+      fillRoundRect(ctx, 11, 2, 26, 8, 2, '#3e4e61', '#141a22', 1.2);
+      fillRoundRect(ctx, 11, h - 10, 26, 8, 2, '#3e4e61', '#141a22', 1.2);
+      fillRoundRect(ctx, 21, h / 2 - 4, 6, 8, 1.5, '#c7a24f', '#382a10', 1);
+      // Access keypad LED linked to cell tension
+      const dTens = animState.cellTension?.[prop.code] ?? 0;
+      const keyCol = dTens >= 70
+        ? (Math.sin(timeSec * 6) > 0 ? '#ff4a44' : '#7a1c19')
+        : dTens >= 45 ? '#f5b841' : '#5ee39a';
+      ctx.fillStyle = keyCol;
+      ctx.beginPath(); ctx.arc(31.5, 6, 2.3, 0, Math.PI * 2); ctx.fill();
       break;
     }
 
     case 'cell_sink': {
-      // Containment stainless steel wall-mounted basin & mirror plate
+      // Containment stainless steel wall-mounted basin, damp drip stain & safety mirror glint
       softShadow(8, 12, w - 16, h - 14, 5);
-      // Small brushed steel safety mirror above basin
-      fillRoundRect(ctx, 13, 3, w - 26, 12, 2, '#9eb5c9', '#2b3642', 1.2);
-      ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(15, 5, 7, 3);
-      // Stainless basin body
+      fillRoundRect(ctx, 13, 3, w - 26, 12, 2, '#a4bace', '#2b3642', 1.2);
+      ctx.fillStyle = 'rgba(255,255,255,0.52)'; ctx.fillRect(15, 5, 8, 2.8);
       const bg = ctx.createLinearGradient(0, 16, 0, h - 6);
-      bg.addColorStop(0, '#b5c4d1'); bg.addColorStop(1, '#5d6e7f');
+      bg.addColorStop(0, '#c0cedb'); bg.addColorStop(1, '#58697a');
       fillRoundRect(ctx, 9, 16, w - 18, h - 22, 5, bg, '#1e2730', 1.5);
-      fillRoundRect(ctx, 14, 21, w - 28, h - 32, 4, '#364452', '#1c242e', 1);
-      // Faucet tap
-      ctx.fillStyle = '#dce6f0'; ctx.fillRect(w / 2 - 2, 16, 4, 8);
+      fillRoundRect(ctx, 14, 21, w - 28, h - 32, 4, '#2f3d4a', '#1a222c', 1);
+      // Drain + tiny animated drip glint
+      ctx.fillStyle = '#0e141a'; ctx.beginPath(); ctx.arc(w / 2, 29, 2.1, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#e4edf6'; ctx.fillRect(w / 2 - 2, 16, 4, 8);
+      const drip = (timeSec * 1.1 + prop.x) % 2.4;
+      if (drip < 0.7) {
+        ctx.fillStyle = 'rgba(130, 218, 255, 0.7)';
+        ctx.beginPath(); ctx.arc(w / 2, 24 + drip * 7, 1.3, 0, Math.PI * 2); ctx.fill();
+      }
       break;
     }
 
     case 'grounding_panel': {
-      // Dennis's Cell: copper grounding busbar, braided earth wire & yellow HV triangle sign
+      // Dennis's Cell: copper grounding busbar, bolted steel plate, braided cable & tension-linked cyan arc pulse
+      const dT = animState.dennisTension ?? 0;
       softShadow(6, 10, w - 12, h - 10, 4);
       fillRoundRect(ctx, 7, 5, w - 14, h - 12, 4, '#2b3542', '#131920', 1.6);
-      // Yellow high-voltage warning triangle
+      // Corner rivets
+      ctx.fillStyle = '#7e93aa';
+      for (const [rx, ry] of [[10, 8], [w - 10, 8], [10, h - 10], [w - 10, h - 10]]) {
+        ctx.beginPath(); ctx.arc(rx, ry, 1.1, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.fillStyle = '#f2c138';
       ctx.beginPath(); ctx.moveTo(w / 2, 9); ctx.lineTo(w - 13, 25); ctx.lineTo(13, 25); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#1d1c18'; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.fillStyle = '#1d1c18'; ctx.font = '900 10px sans-serif'; ctx.textAlign = 'center';
       ctx.fillText('⚡', w / 2, 23); ctx.textAlign = 'left';
-      // Copper grounding bar + green-yellow earth cable
       fillRoundRect(ctx, 12, 28, w - 24, 5, 1.5, '#d1824b', '#5c3114', 1);
       ctx.strokeStyle = '#52c468'; ctx.lineWidth = 2.4;
       ctx.beginPath(); ctx.moveTo(w / 2, 33); ctx.lineTo(w / 2, h - 2); ctx.stroke();
+      // Live animated cyan static arc when Dennis tension >= 40
+      const arcRate = dT >= 60 ? 11 : dT >= 40 ? 5 : 1.5;
+      if (dT >= 35 && Math.sin(timeSec * arcRate) > 0.35) {
+        ctx.strokeStyle = '#8ef0ff'; ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(14, 30.5);
+        ctx.lineTo(w * 0.38, 28 + Math.sin(timeSec * 31) * 2.5);
+        ctx.lineTo(w * 0.62, 33 - Math.cos(timeSec * 27) * 2.5);
+        ctx.lineTo(w - 14, 30.5);
+        ctx.stroke();
+      }
       break;
     }
 
     case 'fire_suppressor': {
-      // Nolan's Cell: bright red wall-mounted CO2 extinguisher + thermal sprinkler pipe
+      // Nolan's Cell: bright red wall-mounted CO2 extinguisher, pressure dial, thermal LED & bracket rust
       softShadow(12, 14, w - 24, h - 14, 5);
-      // Overhead steel thermal sprinkler pipe
       ctx.strokeStyle = '#8fa4b8'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(6, 7); ctx.lineTo(w - 6, 7); ctx.stroke();
-      ctx.fillStyle = '#e04f4a'; ctx.beginPath(); ctx.arc(w / 2, 7, 3, 0, Math.PI * 2); ctx.fill();
-      // Glossy red CO2 extinguisher cylinder
+      const nHot = (animState.nolanTension ?? 0) >= 55;
+      ctx.fillStyle = nHot ? (Math.sin(timeSec * 6) > 0 ? '#ff5442' : '#942019') : '#e04f4a';
+      ctx.beginPath(); ctx.arc(w / 2, 7, 3.2, 0, Math.PI * 2); ctx.fill();
       const fg = ctx.createLinearGradient(14, 14, w - 14, 14);
-      fg.addColorStop(0, '#ef5a52'); fg.addColorStop(0.5, '#c42b25'); fg.addColorStop(1, '#7a1714');
+      fg.addColorStop(0, '#f2625a'); fg.addColorStop(0.35, '#cc322b'); fg.addColorStop(0.75, '#7e1a17'); fg.addColorStop(1, '#4a0f0d');
       fillRoundRect(ctx, 15, 16, w - 30, h - 22, 6, fg, '#380b0a', 1.6);
-      // Valve handle & black CO2 horn nozzle
+      // Specular vertical cylinder gleam
+      ctx.fillStyle = 'rgba(255, 224, 218, 0.30)'; ctx.fillRect(18, 19, 2.5, h - 29);
       fillRoundRect(ctx, w / 2 - 5, 12, 10, 5, 1.5, '#252b34');
+      drawDial(w / 2, 14, 3.2, nHot ? -0.15 : -1.2, nHot ? 0.45 : 0.08, nHot ? 4 : 1, nHot);
       ctx.strokeStyle = '#1a1e24'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.moveTo(w / 2 + 4, 15); ctx.quadraticCurveTo(w - 9, 19, w - 11, 31); ctx.stroke();
-      // White instruction label band
       fillRoundRect(ctx, 17, 25, w - 34, 8, 1.5, '#f2eee4');
       break;
     }
 
     case 'extraction_chair': {
-      // Collection Bay centerpiece: high-detail reclining hydraulic steel-and-leather containment extraction chair
-      // with metallic wrist/ankle cuffs, padded chest strap, articulated sensor boom & side collector conduit
-      softShadow(8, 14, w - 12, h - 12, 10);
-      // Heavy brushed-steel hydraulic floor pedestal & mounting bolts
-      const baseG = ctx.createLinearGradient(10, 12, w - 10, h - 8);
-      baseG.addColorStop(0, '#72869c'); baseG.addColorStop(0.5, '#435364'); baseG.addColorStop(1, '#232d38');
-      fillRoundRect(ctx, 12, 10, w - 24, h - 16, 8, baseG, '#141a22', 2);
-      // Side hydraulic rails
-      fillRoundRect(ctx, 18, 14, w - 36, 6, 2, '#9ab0c7', '#25313e', 1);
-      fillRoundRect(ctx, 18, h - 24, w - 36, 6, 2, '#9ab0c7', '#25313e', 1);
+      // Collection Bay centerpiece: reclining hydraulic steel-and-leather extraction chair
+      // Active mode adds micro-vibration, tightening straps, progress glow halo & flowing tube fluid beads!
+      const active = !!animState.isCollecting;
+      const vibX = active ? Math.sin(timeSec * 48) * 0.65 : 0;
+      const vibY = active ? Math.cos(timeSec * 43) * 0.45 : 0;
+      ctx.save();
+      ctx.translate(vibX, vibY);
 
-      // Contoured dark charcoal-leather cushions (headrest, torso, seat, leg rests)
+      if (active) {
+        // Spinning progress halo ring around chair base during active collection
+        const prog = (timeSec * 0.35) % 1;
+        ctx.strokeStyle = 'rgba(88, 222, 255, 0.25)';
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.ellipse(w / 2, h / 2, w * 0.50, h * 0.54, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = 'rgba(116, 238, 255, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(w / 2, h / 2, w * 0.50, h * 0.54, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (0.22 + 0.72 * prog));
+        ctx.stroke();
+      }
+
+      softShadow(8, 14, w - 12, h - 12, 10);
+      // Heavy brushed-steel hydraulic floor pedestal + base mounting bolts + subtle rust edge
+      const baseG = ctx.createLinearGradient(10, 12, w - 10, h - 8);
+      baseG.addColorStop(0, '#788ca3'); baseG.addColorStop(0.5, '#435364'); baseG.addColorStop(1, '#202933');
+      fillRoundRect(ctx, 12, 10, w - 24, h - 16, 8, baseG, '#141a22', 2);
+      ctx.fillStyle = '#9db2c7';
+      for (const [bx, by] of [[16, 14], [w - 16, 14], [16, h - 10], [w - 16, h - 10]]) {
+        ctx.beginPath(); ctx.arc(bx, by, 1.8, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(138, 72, 34, 0.28)';
+      ctx.fillRect(14, h - 11, 14, 3);
+      // Side chrome hydraulic rails
+      fillRoundRect(ctx, 18, 14, w - 36, 6, 2, '#a4bad1', '#25313e', 1);
+      fillRoundRect(ctx, 18, h - 24, w - 36, 6, 2, '#a4bad1', '#25313e', 1);
+
+      // Contoured dark charcoal-leather cushions with stitched seam sheen
       const cushG = ctx.createLinearGradient(0, 18, 0, h - 22);
-      cushG.addColorStop(0, '#444e5e'); cushG.addColorStop(0.5, '#2b3340'); cushG.addColorStop(1, '#1b212a');
-      // Headrest pillow (left)
+      cushG.addColorStop(0, '#495466'); cushG.addColorStop(0.45, '#2b3340'); cushG.addColorStop(1, '#191f28');
       fillRoundRect(ctx, 18, 22, 24, h - 44, 6, cushG, '#11161d', 1.6);
-      // Main torso & seat cushion (center)
       fillRoundRect(ctx, 45, 18, w - 92, h - 36, 7, cushG, '#11161d', 1.8);
-      // Split reclining leg rests (right)
       fillRoundRect(ctx, w - 44, 19, 24, (h - 44) / 2 - 2, 5, cushG, '#11161d', 1.4);
       fillRoundRect(ctx, w - 44, h / 2 + 3, 24, (h - 44) / 2 - 2, 5, cushG, '#11161d', 1.4);
-
-      // Metallic wrist/chest/ankle restraint straps & brushed steel lock buckles
-      for (const sx of [56, w - 58]) {
-        fillRoundRect(ctx, sx, 16, 9, h - 32, 2.5, '#3b4554', '#141a22', 1.2);
-        fillRoundRect(ctx, sx + 1.5, h / 2 - 6, 6, 12, 1.5, '#c7d6e6', '#2a3440', 1);
+      // Leather stitch ribs & soft sheen
+      ctx.strokeStyle = 'rgba(176, 198, 222, 0.16)'; ctx.lineWidth = 1;
+      for (const lx of [53, 72, 91]) {
+        if (lx < w - 52) {
+          ctx.beginPath(); ctx.moveTo(lx, 22); ctx.lineTo(lx, h - 22); ctx.stroke();
+        }
       }
-      // Side armrest wrist cuffs (top & bottom of torso)
+
+      // Leather & brushed-steel restraint straps (visibly tighten/pulse inward when collecting!)
+      const tighten = active ? (1.2 + 0.8 * Math.sin(timeSec * 3.8)) : 0;
+      for (const sx of [56, w - 58]) {
+        fillRoundRect(ctx, sx, 16 + tighten, 9, h - 32 - tighten * 2, 2.5, '#3b3634', '#141a22', 1.2);
+        fillRoundRect(ctx, sx + 1.5, h / 2 - 6, 6, 12, 1.5, active ? '#dcecff' : '#b8c8d8', '#2a3440', 1);
+      }
       for (const cy of [12, h - 22]) {
         fillRoundRect(ctx, 64, cy, 18, 10, 3.5, '#8fa4b8', '#1f2833', 1.3);
-        ctx.fillStyle = '#242d38'; ctx.fillRect(69, cy + 2, 8, 6);
+        ctx.fillStyle = active ? '#58deff' : '#242d38'; ctx.fillRect(69, cy + 2.5, 8, 5);
       }
-      // Ankle cuffs on split leg rests
       fillRoundRect(ctx, w - 34, 24, 9, 10, 2.5, '#9ab0c7', '#1f2833', 1.2);
       fillRoundRect(ctx, w - 34, h - 34, 9, 10, 2.5, '#9ab0c7', '#1f2833', 1.2);
 
-      // Articulated chrome telemetry/extraction boom arm + pulsing cyan sensor light
+      // Articulated chrome sensor boom arm + state-linked pulsing cyan light
       ctx.strokeStyle = '#a8bed4'; ctx.lineWidth = 3.5;
       ctx.beginPath(); ctx.moveTo(w * 0.48, 8); ctx.lineTo(w * 0.56, h * 0.44); ctx.stroke();
       ctx.fillStyle = '#202a36';
-      ctx.beginPath(); ctx.arc(w * 0.56, h * 0.44, 7.5, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#7c93ab'; ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.fillStyle = Math.sin(timeSec * 3.5) > 0 ? '#58deff' : '#2ea8c9';
-      ctx.beginPath(); ctx.arc(w * 0.56, h * 0.44, 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(w * 0.56, h * 0.44, 7.8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#8fa6bd'; ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.fillStyle = active
+        ? (Math.sin(timeSec * 8) > 0 ? '#7cf2ff' : '#40d0f5')
+        : (Math.sin(timeSec * 1.4) > 0 ? '#3b7e94' : '#224754');
+      ctx.beginPath(); ctx.arc(w * 0.56, h * 0.44, active ? 4.0 : 3.0, 0, Math.PI * 2); ctx.fill();
 
-      // Braided translucent outlet tube curving toward right-hand storage tanks
-      ctx.strokeStyle = '#f0ba54'; ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.moveTo(w * 0.60, h * 0.50); ctx.quadraticCurveTo(w * 0.84, h * 0.54, w - 2, h * 0.52); ctx.stroke();
+      // Transparent outlet conduit curving to right-hand storage tanks + animated flowing fluid beads when active
+      ctx.strokeStyle = 'rgba(200, 232, 250, 0.45)'; ctx.lineWidth = 4.2;
+      ctx.beginPath(); ctx.moveTo(w * 0.60, h * 0.50); ctx.quadraticCurveTo(w * 0.84, h * 0.54, w - 1, h * 0.52); ctx.stroke();
+      ctx.strokeStyle = active ? '#ffcb5c' : '#8f723e'; ctx.lineWidth = 2.0;
+      if (active) {
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = -timeSec * 36;
+      }
+      ctx.beginPath(); ctx.moveTo(w * 0.60, h * 0.50); ctx.quadraticCurveTo(w * 0.84, h * 0.54, w - 1, h * 0.52); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
       break;
     }
 
     case 'storage_tanks': {
-      // Collection Bay twin vertical pressurized cylindrical fluid storage tanks with ml graduations & valves
+      // Twin vertical pressurized glass-and-steel storage tanks synced to live essenceRatio / refinedRatio!
+      const active = !!animState.isCollecting;
+      const essenceFill = Math.max(0.08, Math.min(0.95, animState.essenceRatio ?? 0.45));
+      const refinedFill = Math.max(0.08, Math.min(0.95, animState.refinedRatio ?? 0.25));
       softShadow(6, 12, w - 10, h - 10, 8);
-      // Bolted steel manifold platform
       const platG = ctx.createLinearGradient(0, 6, 0, h - 4);
-      platG.addColorStop(0, '#5a6e82'); platG.addColorStop(1, '#26313d');
+      platG.addColorStop(0, '#5f748a'); platG.addColorStop(1, '#25303c');
       fillRoundRect(ctx, 4, 8, w - 8, h - 12, 6, platG, '#131920', 1.8);
+      // Base rust streak & anchor bolts
+      ctx.fillStyle = 'rgba(136, 70, 34, 0.34)'; ctx.fillRect(8, h - 10, w - 16, 3.5);
+      ctx.fillStyle = '#99aec4';
+      for (const [bx, by] of [[8, 12], [w - 8, 12], [8, h - 8], [w - 8, h - 8]]) {
+        ctx.beginPath(); ctx.arc(bx, by, 1.5, 0, Math.PI * 2); ctx.fill();
+      }
 
-      // Twin pressurized glass-and-steel cylinders
-      const drawTank = (tx, fillPct, fluidTop, fluidBot) => {
+      const drawTank = (tx, fillPct, fluidTop, fluidBot, phase) => {
         const tw = w * 0.38;
         const th = h - 26;
-        // Steel top & bottom end-caps
-        fillRoundRect(ctx, tx - 2, 11, tw + 4, 9, 3, '#8da4ba', '#1a222b', 1.3);
+        // Steel caps
+        fillRoundRect(ctx, tx - 2, 11, tw + 4, 9, 3, '#94abc2', '#1a222b', 1.3);
         fillRoundRect(ctx, tx - 2, h - 18, tw + 4, 9, 3, '#63768a', '#1a222b', 1.3);
-        // Reinforced glass cylinder cavity
-        fillRoundRect(ctx, tx, 19, tw, th - 14, 4, '#162430', '#486075', 1.4);
-        // Illuminated fluid column with curved meniscus
-        const fh = Math.round((th - 18) * fillPct);
+        // Glass cylinder cavity
+        fillRoundRect(ctx, tx, 19, tw, th - 14, 4, '#14222e', '#526c82', 1.4);
+        // Clipped fluid column with rippling meniscus & rising bubbles
+        const maxFh = th - 18;
+        const fh = Math.max(6, Math.round(maxFh * fillPct));
         const fy = 19 + (th - 16) - fh;
         const fg = ctx.createLinearGradient(tx, fy, tx + tw, fy + fh);
         fg.addColorStop(0, fluidTop); fg.addColorStop(1, fluidBot);
-        fillRoundRect(ctx, tx + 2.5, fy, tw - 5, fh, 3, fg);
-        // Curved bright meniscus + tiny rising bubbles
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-        ctx.beginPath(); ctx.ellipse(tx + tw / 2, fy + 2, tw * 0.38, 2.2, 0, 0, Math.PI * 2); ctx.fill();
-        const by = fy + ((timeSec * 12 + tx) % Math.max(8, fh - 4));
-        ctx.beginPath(); ctx.arc(tx + tw * 0.42, by, 1.8, 0, Math.PI * 2); ctx.fill();
-        // Vertical ml graduation tick marks + vertical glass reflection highlight
-        ctx.strokeStyle = 'rgba(230, 245, 255, 0.6)'; ctx.lineWidth = 1;
+        ctx.save();
+        roundRectPath(ctx, tx + 2, 20, tw - 4, th - 16, 3);
+        ctx.clip();
+        const wave = Math.sin(timeSec * (active ? 4.8 : 1.5) + phase) * (active ? 2.2 : 0.7);
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.moveTo(tx + 2, fy + wave);
+        ctx.quadraticCurveTo(tx + tw * 0.5, fy - wave, tx + tw - 2, fy + wave);
+        ctx.lineTo(tx + tw - 2, fy + fh + 6);
+        ctx.lineTo(tx + 2, fy + fh + 6);
+        ctx.closePath(); ctx.fill();
+        // Bright curved meniscus rim
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)'; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tx + 3, fy + wave);
+        ctx.quadraticCurveTo(tx + tw * 0.5, fy - wave, tx + tw - 3, fy + wave);
+        ctx.stroke();
+        // Rising bubbles (3 when active, 1 slow bubble at standby)
+        const bCount = active ? 3 : 1;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.58)';
+        for (let bi = 0; bi < bCount; bi++) {
+          const speed = active ? 22 + bi * 5 : 9;
+          const by = fy + fh - ((timeSec * speed + bi * 13 + tx) % Math.max(8, fh - 2));
+          const bx = tx + tw * (0.28 + ((bi * 0.25) % 0.5));
+          ctx.beginPath(); ctx.arc(bx, by, bi === 0 ? 1.8 : 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+        // Graduated ml ticks + vertical glass reflection
+        ctx.strokeStyle = 'rgba(230, 245, 255, 0.62)'; ctx.lineWidth = 1;
         for (let gy = 26; gy < h - 22; gy += 8) {
           ctx.beginPath(); ctx.moveTo(tx + tw - 8, gy); ctx.lineTo(tx + tw - 2, gy); ctx.stroke();
         }
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-        ctx.fillRect(tx + 4, 21, 3.5, th - 18);
-        // Top pressure gauge dial
-        ctx.fillStyle = '#ebf3fa'; ctx.beginPath(); ctx.arc(tx + tw / 2, 13, 4.2, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = '#202a36'; ctx.lineWidth = 1.1; ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
+        ctx.fillRect(tx + 4, 21, 3.2, th - 18);
+        // Brass shutoff valve wheel on lower rim
+        ctx.fillStyle = '#cf9e46';
+        ctx.beginPath(); ctx.arc(tx + tw / 2, h - 14, 3.1, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#3b2b0e'; ctx.lineWidth = 0.9; ctx.stroke();
+        // Live oscillating top pressure gauge dial
+        drawDial(tx + tw / 2, 13, 4.4, active ? -0.4 : -1.25, active ? 0.52 : 0.08, active ? 4.2 : 0.8, active);
       };
-      drawTank(10, 0.72, '#ffd670', '#c97e24');
-      drawTank(w * 0.52, 0.58, '#7ceeff', '#268cb3');
+      drawTank(10, essenceFill, '#ffd978', '#c97e24', 0);
+      drawTank(w * 0.52, refinedFill, '#7ceeff', '#268cb3', 1.7);
       break;
     }
 
     case 'operator_console': {
-      // Collection Bay multi-screen control & bio-telemetry operator desk
+      // Collection Bay control desk with scrolling oscilloscope waveform, live tank readouts & E-stop
+      const active = !!animState.isCollecting || !!animState.isMonitoring;
       softShadow(4, 8, w - 6, h - 4, 5);
       const dg = ctx.createLinearGradient(0, 2, 0, h - 4);
-      dg.addColorStop(0, '#5a6d82'); dg.addColorStop(0.55, '#344252'); dg.addColorStop(1, '#1d2530');
+      dg.addColorStop(0, '#5f7288'); dg.addColorStop(0.55, '#344252'); dg.addColorStop(1, '#1b232e');
       fillRoundRect(ctx, 3, 2, w - 6, h - 6, 5, dg, '#10161d', 1.8);
-      // 3 crisp telemetry displays across upper deck
       const sw = (w - 30) / 3;
       for (let i = 0; i < 3; i++) {
         const sx = 9 + i * (sw + 6);
-        fillRoundRect(ctx, sx, 6, sw, 20, 3, '#0e2838', '#46687d', 1.2);
+        fillRoundRect(ctx, sx, 6, sw, 20, 3, '#0b2230', '#486c82', 1.2);
         if (i === 0) {
-          // Live pulse waveform
-          ctx.strokeStyle = '#6ef2d6'; ctx.lineWidth = 1.6;
+          // Scrolling sinusoidal/pulse waveform
+          ctx.strokeStyle = active ? '#6ef2d6' : 'rgba(110, 242, 214, 0.55)';
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
-          const o = Math.sin(timeSec * 5) * 4;
-          ctx.moveTo(sx + 4, 16); ctx.lineTo(sx + sw * 0.35, 16 - o); ctx.lineTo(sx + sw * 0.65, 16 + o); ctx.lineTo(sx + sw - 4, 16);
+          const steps = 10;
+          for (let k = 0; k <= steps; k++) {
+            const wx = sx + 3 + ((sw - 6) * k) / steps;
+            const amp = active ? 5.2 : 1.4;
+            const wy = 16 + Math.sin(k * 1.15 - timeSec * (active ? 7.5 : 1.8)) * amp;
+            if (k === 0) ctx.moveTo(wx, wy);
+            else ctx.lineTo(wx, wy);
+          }
           ctx.stroke();
         } else if (i === 1) {
-          // Extraction pressure / volume bar meters
           for (let b = 0; b < 4; b++) {
-            const bh = 5 + ((b * 3 + Math.floor(timeSec * 2)) % 10);
-            ctx.fillStyle = b === 3 ? '#f5b841' : '#58deff';
+            const bh = active
+              ? 6 + Math.abs(Math.sin(timeSec * 3.8 + b * 1.3)) * 11
+              : 4 + (b % 2) * 3;
+            ctx.fillStyle = b === 3 && active ? '#f5b841' : '#58deff';
             ctx.fillRect(sx + 6 + b * 10, 22 - bh, 6, bh);
           }
         } else {
-          // Tank status readout bars
-          ctx.fillStyle = '#f5c156'; ctx.fillRect(sx + 5, 10, sw - 14, 3.5);
-          ctx.fillStyle = '#58deff'; ctx.fillRect(sx + 5, 17, sw - 20, 3.5);
+          // Live tank capacity readout bars synced to economy ratios
+          const er = Math.max(0.08, animState.essenceRatio ?? 0.5);
+          const rr = Math.max(0.08, animState.refinedRatio ?? 0.3);
+          ctx.fillStyle = '#193545';
+          ctx.fillRect(sx + 5, 10, sw - 10, 4);
+          ctx.fillRect(sx + 5, 17, sw - 10, 4);
+          ctx.fillStyle = '#f5c156'; ctx.fillRect(sx + 5, 10, (sw - 10) * er, 4);
+          ctx.fillStyle = '#58deff'; ctx.fillRect(sx + 5, 17, (sw - 10) * rr, 4);
         }
       }
-      // Lower tactile control strip (illuminated buttons + red emergency stop)
+      // Tactile button strip with breathing status LEDs + guarded red E-stop mushroom
       for (let bx = 14; bx < w - 34; bx += 12) {
-        ctx.fillStyle = (bx / 12) % 3 === 0 ? '#58e396' : '#f2c15a';
+        const blink = active ? (Math.sin(timeSec * 5 + bx) > -0.2) : (Math.sin(timeSec * 1.2 + bx) > 0.4);
+        ctx.fillStyle = (bx / 12) % 3 === 0 ? (blink ? '#58e396' : '#2a6645') : (blink ? '#f2c15a' : '#7a6029');
         ctx.fillRect(bx, h - 13, 6, 4);
       }
+      ctx.fillStyle = '#e5b832';
+      ctx.beginPath(); ctx.arc(w - 18, h - 11, 5.5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#e0423d';
-      ctx.beginPath(); ctx.arc(w - 18, h - 11, 4.2, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#f5e2b0'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.arc(w - 18, h - 11, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,220,210,0.45)';
+      ctx.beginPath(); ctx.arc(w - 19, h - 12.2, 1.3, 0, Math.PI * 2); ctx.fill();
       break;
     }
 
     case 'med_cart': {
-      // Rolling brushed-steel clinical instrument tray cart with sample vials & rolled straps
+      // Rolling brushed-steel instrument cart with specular glass vials & coiled leather restraint straps
       softShadow(6, 12, w - 10, h - 10, 5);
       const cg = ctx.createLinearGradient(6, 4, w - 6, h - 6);
-      cg.addColorStop(0, '#c2d1de'); cg.addColorStop(0.5, '#899cad'); cg.addColorStop(1, '#506070');
+      cg.addColorStop(0, '#c8d6e3'); cg.addColorStop(0.5, '#899cad'); cg.addColorStop(1, '#4c5b6b');
       fillRoundRect(ctx, 6, 6, w - 12, h - 12, 5, cg, '#1e2730', 1.6);
-      fillRoundRect(ctx, 10, 10, w - 20, h * 0.44, 3, '#dce6ef', '#5a6c7d', 1);
-      // Lined glass collection vials & sterile steel tray
+      fillRoundRect(ctx, 10, 10, w - 20, h * 0.44, 3, '#e0eaf2', '#5a6c7d', 1);
       for (let vy = 15; vy < h * 0.45; vy += 9) {
         fillRoundRect(ctx, 13, vy, w - 26, 5, 2, '#6bdcff', '#284a5e', 0.9);
+        ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.fillRect(15, vy + 1, 8, 1.4);
       }
-      // Lower shelf folded restraint cuffs/straps
-      fillRoundRect(ctx, 10, h * 0.60, w - 20, h * 0.28, 3, '#333e4c', '#181f28', 1);
+      // Coiled dark leather cuffs & steel buckles on lower tray
+      fillRoundRect(ctx, 10, h * 0.60, w - 20, h * 0.28, 3, '#2d292a', '#151920', 1);
+      ctx.strokeStyle = '#9db1c7'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(w * 0.36, h * 0.74, 4.2, 0, Math.PI * 2); ctx.arc(w * 0.64, h * 0.74, 4.2, 0, Math.PI * 2); ctx.stroke();
       break;
     }
 
     case 'pullup_rig': {
-      // Training Ground bolted matte-black steel power cage & pullup frame
+      // Bolted matte-black steel power cage & restraint frame with swaying hanging rings & chains
+      const active = !!animState.isTraining;
       softShadow(4, 10, w - 6, h - 8, 4);
-      // Vertical steel stanchions
+      // Rust-flecked bolted base plates
+      ctx.fillStyle = 'rgba(130, 68, 34, 0.34)';
+      ctx.fillRect(4, h - 6, 12, 3); ctx.fillRect(w - 16, h - 6, 12, 3);
       fillRoundRect(ctx, 6, 4, 8, h - 8, 2, '#2d3540', '#0e1217', 1.5);
       fillRoundRect(ctx, w - 14, 4, 8, h - 8, 2, '#2d3540', '#0e1217', 1.5);
-      // Top steel crossbeam & knurled chrome pullup bar
-      fillRoundRect(ctx, 6, 4, w - 12, 7, 2, '#3a4554', '#10151c', 1.4);
-      fillRoundRect(ctx, 12, 16, w - 24, 4.5, 2, '#c8d6e3', '#303b47', 1.1);
-      // Hanging gym rings / resistance straps
-      ctx.strokeStyle = '#9aa8b8'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(w * 0.34, 18); ctx.lineTo(w * 0.34, 32); ctx.moveTo(w * 0.66, 18); ctx.lineTo(w * 0.66, 32); ctx.stroke();
-      ctx.strokeStyle = '#d49a4c'; ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.arc(w * 0.34, 35, 4, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(w * 0.66, 35, 4, 0, Math.PI * 2); ctx.stroke();
+      // Anchor strap loops on stanchions
+      fillRoundRect(ctx, 5, h * 0.56, 10, 4, 1, '#5e3d28', '#141920', 0.9);
+      fillRoundRect(ctx, w - 15, h * 0.56, 10, 4, 1, '#5e3d28', '#141920', 0.9);
+      // Top crossbeam & knurled chrome bar
+      fillRoundRect(ctx, 6, 4, w - 12, 7.5, 2, '#3a4554', '#10151c', 1.4);
+      fillRoundRect(ctx, 12, 16, w - 24, 4.5, 2, '#d4e2f0', '#303b47', 1.1);
+      // Swaying steel chains + brass/wood gymnastic rings
+      const rAmp = active ? 0.16 : 0.04;
+      const rSpd = active ? 3.2 : 1.0;
+      drawChain(w * 0.34, 19, 3, 4.5, rAmp, rSpd, 0, true);
+      drawChain(w * 0.66, 19, 3, 4.5, rAmp, rSpd, 1.4, true);
       break;
     }
 
     case 'gym_gear': {
-      // Cast-iron kettlebells, white magnesium chalk bowl & folded grey training towel
+      // Cast-iron kettlebells, white magnesium chalk bowl with powder scuff & folded grey towel
       softShadow(6, 14, w - 10, h - 12, 6);
-      // Chalk stand bowl
+      // Light magnesium chalk dusting on floor around stand
+      ctx.fillStyle = 'rgba(235, 242, 248, 0.16)';
+      ctx.beginPath(); ctx.ellipse(17, 22, 13, 8, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#333d4a'; ctx.beginPath(); ctx.arc(16, 18, 9, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#f2f5f8'; ctx.beginPath(); ctx.arc(16, 18, 6.2, 0, Math.PI * 2); ctx.fill();
-      // Heavy black kettlebell
-      ctx.strokeStyle = '#4e5c6e'; ctx.lineWidth = 2.5;
+      // Heavy black kettlebell with metallic sheen
+      ctx.strokeStyle = '#5f6f82'; ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.arc(33, 22, 5, Math.PI, 0); ctx.stroke();
-      ctx.fillStyle = '#1d242e'; ctx.beginPath(); ctx.arc(33, 30, 8, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#536275'; ctx.lineWidth = 1.2; ctx.stroke();
-      // Folded training towel
+      ctx.fillStyle = '#1b222c'; ctx.beginPath(); ctx.arc(33, 30, 8, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#5c6c80'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = 'rgba(200, 220, 240, 0.25)'; ctx.beginPath(); ctx.arc(30.5, 27.5, 2.2, 0, Math.PI * 2); ctx.fill();
       fillRoundRect(ctx, 8, 30, 16, 11, 2.5, '#8b99a8', '#2a333d', 1.2);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fillRect(10, 32, 12, 2.5);
       break;
     }
 
@@ -2163,18 +2482,48 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
       const sheets = {
         bed_dark: ['#455163', '#2e3642'], bed_red: ['#a83c40', '#7a282b'],
         bed_blue: ['#43709e', '#2c4c6e'], bed_green: ['#45825d', '#2d593e'],
-        bed_med: ['#768b9e', '#516273'], bed_cyan: ['#388fab', '#226075'],
-        bed_white: ['#ced8e3', '#9aa6b5'], bed_amber: ['#bd6c37', '#8c4b22']
+        bed_med: ['#768b9e', '#4c5e70'], bed_cyan: ['#388fab', '#1f5a6e'],
+        bed_white: ['#cdd6e0', '#96a3b3'], bed_amber: ['#bd6c37', '#84451f']
       }[prop.type];
       const isCellBed = prop.type === 'bed_med' || prop.type === 'bed_cyan' || prop.type === 'bed_white' || prop.type === 'bed_amber';
       softShadow(4, 8, w - 6, h - 4, 6);
-      // Bolted cold-steel cot frame inside containment cells, walnut wood in staff quarters
-      fillRoundRect(ctx, 3, 2, w - 6, h - 6, 5, isCellBed ? '#3b4857' : '#573a26', '#161b22', 1.8);
-      fillRoundRect(ctx, 7, 10, w - 14, h - 18, 4, '#e6dfd0');
-      fillRoundRect(ctx, 12, 13, w - 24, 18, 5, '#fbf7ee', '#c7bda8', 1);
-      const bg = ctx.createLinearGradient(0, 34, 0, h - 8);
+      // Bolted steel cot frame (with slight rust patina & anchor rivets) inside containment cells, walnut wood in staff quarters
+      fillRoundRect(ctx, 3, 2, w - 6, h - 6, 5, isCellBed ? '#364352' : '#573a26', '#141920', 1.8);
+      if (isCellBed) {
+        ctx.fillStyle = '#8fa4ba';
+        for (const [rx, ry] of [[6.5, 5.5], [w - 6.5, 5.5], [6.5, h - 7.5], [w - 6.5, h - 7.5]]) {
+          ctx.beginPath(); ctx.arc(rx, ry, 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(136, 70, 34, 0.30)';
+        ctx.fillRect(5, h - 9, 14, 3);
+      }
+      fillRoundRect(ctx, 7, 10, w - 14, h - 18, 4, '#e3dcd0');
+      // Pillow with subtle head indentation crease
+      fillRoundRect(ctx, 12, 13, w - 24, 18, 5, '#faf6ee', '#c2b7a2', 1);
+      ctx.strokeStyle = 'rgba(130, 118, 98, 0.32)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(w * 0.32, 22); ctx.quadraticCurveTo(w * 0.5, 25, w * 0.68, 22); ctx.stroke();
+      // Blanket with realistic shaded fold ridges & turned-down top lip
+      const bg = ctx.createLinearGradient(0, 33, 0, h - 8);
       bg.addColorStop(0, sheets[0]); bg.addColorStop(1, sheets[1]);
-      fillRoundRect(ctx, 7, 34, w - 14, h - 42, 4, bg);
+      fillRoundRect(ctx, 7, 33, w - 14, h - 41, 4, bg);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(9, 34, w - 18, 5);
+      ctx.strokeStyle = 'rgba(16, 22, 28, 0.28)'; ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(10, 48); ctx.quadraticCurveTo(w * 0.35, 53, w * 0.62, 46); ctx.quadraticCurveTo(w * 0.80, 43, w - 10, 50);
+      ctx.moveTo(12, h - 22); ctx.quadraticCurveTo(w * 0.52, h - 17, w - 14, h - 25);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)'; ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(11, 46.5); ctx.quadraticCurveTo(w * 0.35, 51.5, w * 0.62, 44.5);
+      ctx.stroke();
+      // Containment beds: buckled leather & brushed-steel restraint straps across lower/middle edge
+      if (isCellBed) {
+        for (const sy of [43, h - 20]) {
+          fillRoundRect(ctx, 5, sy, w - 10, 5.5, 1.5, '#332d2b', '#12161c', 1);
+          fillRoundRect(ctx, w * 0.5 - 4, sy - 0.5, 8, 6.5, 1, '#b8c8d8', '#232d38', 0.9);
+        }
+      }
       break;
     }
 
@@ -2260,38 +2609,64 @@ export function drawProp(ctx, prop, tilePx, timeSec) {
     }
 
     case 'punching_bag': {
-      // Heavy cylindrical stitched crimson-leather punching bag suspended from steel ceiling chain
-      ctx.fillStyle = 'rgba(8, 12, 18, 0.42)';
-      ctx.beginPath(); ctx.ellipse(w / 2, h - 4, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
-      // Steel ceiling chain links & swivel bracket
-      ctx.strokeStyle = '#9db0c4'; ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, 10); ctx.stroke();
+      // Heavy stitched crimson-leather punching bag suspended from swaying steel link chain (energetic when training!)
+      const active = !!animState.isTraining;
+      const sway = Math.sin(timeSec * (active ? 3.8 : 1.1) + prop.x * 0.9) * (active ? 0.14 : 0.035);
+      const shOffX = Math.sin(sway) * h * 0.72;
+      ctx.fillStyle = 'rgba(8, 12, 18, 0.44)';
+      ctx.beginPath(); ctx.ellipse(w / 2 + shOffX, h - 3.5, 14, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+
+      ctx.save();
+      ctx.translate(w / 2, 0);
+      ctx.rotate(sway);
+      // Heavy steel swivel bracket + linked chain + dual harness straps
+      fillRoundRect(ctx, -4, -1, 8, 4, 1, '#586a7e', '#141a22', 1);
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = i % 2 === 0 ? '#a8bcd1' : '#6c8199';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(0, 4 + i * 2.5, 1.8, 2.1, 0, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.strokeStyle = '#cfdbe8'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.moveTo(w / 2 - 6, 11); ctx.lineTo(w / 2, 6); ctx.lineTo(w / 2 + 6, 11); ctx.stroke();
-      // Leather heavy bag cylinder with specular wrap highlight & taped mid-band
-      const pg = ctx.createLinearGradient(11, 10, w - 11, 10);
-      pg.addColorStop(0, '#d45550'); pg.addColorStop(0.35, '#a82d2b'); pg.addColorStop(0.8, '#6e1918'); pg.addColorStop(1, '#471010');
-      fillRoundRect(ctx, 11, 9, w - 22, h - 16, 10, pg, '#2b0a0a', 1.6);
-      fillRoundRect(ctx, 12, h * 0.42, w - 24, 7, 1, '#262b34');
+      ctx.beginPath(); ctx.moveTo(-6, 12); ctx.lineTo(0, 8); ctx.lineTo(6, 12); ctx.stroke();
+      // Stitched crimson leather cylinder with specular sheen & taped center target band
+      const bw = w - 22;
+      const pg = ctx.createLinearGradient(-bw / 2, 10, bw / 2, 10);
+      pg.addColorStop(0, '#d85b55'); pg.addColorStop(0.32, '#a82d2b'); pg.addColorStop(0.76, '#6e1918'); pg.addColorStop(1, '#3f0e0e');
+      fillRoundRect(ctx, -bw / 2, 10, bw, h - 17, 10, pg, '#2b0a0a', 1.6);
+      fillRoundRect(ctx, -bw / 2 + 1, h * 0.42, bw - 2, 7.5, 1, '#232830', '#4f5d6e', 0.8);
+      // Subtle leather stitch seam + scuff specular highlight
+      ctx.strokeStyle = 'rgba(255, 224, 212, 0.25)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-bw / 2 + 4, 14); ctx.lineTo(-bw / 2 + 4, h - 12); ctx.stroke();
       ctx.fillStyle = 'rgba(255, 220, 210, 0.22)';
-      ctx.fillRect(15, 13, 3.5, h - 24);
+      ctx.fillRect(-bw / 2 + 6, 13, 3.0, h - 25);
+      ctx.restore();
       break;
     }
 
     case 'weight_rack': {
-      // Cast-iron barbell & graduated plate rack with grounded shadow
+      // Cast-iron barbell & graduated plate rack with scuffed rubber mat shadow, knurling & faint rust rims
+      ctx.fillStyle = 'rgba(12, 16, 22, 0.34)';
+      fillRoundRect(ctx, 1, h - 10, w - 2, 14, 4, 'rgba(12, 16, 22, 0.34)');
       softShadow(4, 12, w - 6, h - 10, 5);
       fillRoundRect(ctx, 5, 6, w - 10, h - 12, 4, '#242c36', '#10151c', 1.7);
-      // Chrome barbell shaft
+      // Subtle metallic floor scuffs / rust fleck along lower frame
+      ctx.fillStyle = 'rgba(130, 68, 34, 0.26)'; ctx.fillRect(8, h - 9, 18, 2.5);
+      // Knurled chrome barbell shaft + specular reflection
       const bg = ctx.createLinearGradient(0, h * 0.36, 0, h * 0.48);
-      bg.addColorStop(0, '#ebf2fa'); bg.addColorStop(1, '#7c8ea0');
-      ctx.fillStyle = bg; ctx.fillRect(9, h * 0.38, w - 18, 4.5);
-      // Stacked heavy 45lb cast-iron weight plates + lower dumbbell row
+      bg.addColorStop(0, '#f2f7fc'); bg.addColorStop(1, '#718499');
+      ctx.fillStyle = bg; ctx.fillRect(9, h * 0.38, w - 18, 4.8);
+      ctx.strokeStyle = 'rgba(30, 38, 48, 0.16)'; ctx.lineWidth = 0.7;
+      for (let kx = 44; kx < w - 44; kx += 3.5) {
+        ctx.beginPath(); ctx.moveTo(kx, h * 0.38); ctx.lineTo(kx + 1.5, h * 0.38 + 4.8); ctx.stroke();
+      }
+      // Heavy 45lb cast-iron plates with specular rims + graduated lower dumbbells
       for (const wx of [18, 28, w - 36, w - 26]) {
-        fillRoundRect(ctx, wx, 9, 7, h - 22, 2.5, '#191f28', '#5c6d82', 1.2);
+        fillRoundRect(ctx, wx, 9, 7.5, h - 22, 2.5, '#191f28', '#687b91', 1.2);
+        ctx.fillStyle = 'rgba(200, 220, 240, 0.22)'; ctx.fillRect(wx + 1.5, 11, 1.5, h - 26);
       }
       for (let dx = 44; dx < w - 48; dx += 18) {
         fillRoundRect(ctx, dx, h - 18, 12, 7, 2, '#3a4654', '#141a22', 1);
+        ctx.fillStyle = '#8fa4ba'; ctx.fillRect(dx + 2, h - 16.5, 8, 1.2);
       }
       break;
     }
