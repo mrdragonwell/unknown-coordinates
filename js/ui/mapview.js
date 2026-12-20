@@ -10,7 +10,7 @@ export function renderZoneMapModal(container, state, data, portraits, onSelectZo
     const containZones = data.zones.filter((z) => z.group === 'facility_containment');
     const surfaceZones = data.zones.filter((z) => z.group === 'surface_angel_grove');
 
-    const occupantsOf = (zoneId) => Object.values(state.npcs).filter((n) => n.zone === zoneId && !(n.id === 'jason' && n.sedated));
+    const occupantsOf = (zoneId) => Object.values(state.npcs).filter((n) => n.zone === zoneId);
 
     const renderNode = (z) => {
       const occs = occupantsOf(z.id);
