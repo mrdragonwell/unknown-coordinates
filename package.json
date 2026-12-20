@@ -1,0 +1,11 @@
+{
+  "name": "unknown-coordinates",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "《坐标不明》AI 小镇 — 纯前端 2D 像素风秘密设施小镇模拟与 DeepSeek 浏览器直连对话",
+  "scripts": {
+    "serve": "python3 -m http.server 8080",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
